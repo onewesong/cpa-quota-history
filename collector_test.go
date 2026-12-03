@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -17,7 +18,7 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-only" {
 			t.Error("missing management key")
 		}
-		w.Write([]byte(`{"files":[{"auth_index":"A","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"X"}},{"auth_index":"B","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"Y"}},{"auth_index":"ignored","provider":"codex","account_type":"api_key"}]}`))
+		w.Write([]byte(`{"files":[{"auth_index":"A","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"X"}},{"auth_index":"B","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"Y"}},{"auth_index":"C","type":"Claude","account_type":"oauth"},{"auth_index":"ignored","provider":"claude","account_type":"api_key"}]}`))
 	})
 	mux.HandleFunc("/v8/management/requests/api-call", func(w http.ResponseWriter, r *http.Request) {
 		var p struct {
@@ -28,6 +29,14 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&p) != nil {
 			t.Error("bad payload")
 			w.WriteHeader(400)
+			return
+		}
+		if p.Index == "C" {
+			if p.Method != "GET" || p.URL != claudeUsageURL || p.Header["Authorization"] != "Bearer $TOKEN$" || p.Header["anthropic-beta"] == "" || p.Header["ChatGPT-Account-Id"] != "" {
+				t.Error("unexpected Claude request")
+			}
+			body := `{"five_hour":{"utilization":25.5,"resets_at":"2026-12-03T09:15:00.123Z"},"seven_day":null,"seven_day_opus":{"utilization":0},"seven_day_sonnet":{"utilization":101},"extra_usage":{"utilization":28}}`
+			json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "body": body})
 			return
 		}
 		target := map[string]string{"A": "X", "B": "Y"}[p.Index]
@@ -62,11 +71,18 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 	}
 	defer c.db.Close()
 	s, err := c.snapshot()
-	if err != nil || len(s.Accounts) != 2 {
+	if err != nil || len(s.Accounts) != 3 {
 		t.Fatalf("snapshot: %+v %v", s, err)
 	}
 	for _, a := range s.Accounts {
 		p, e := c.history(a.ID, time.Now().Add(-24*time.Hour).Unix())
+		if a.Index == "C" {
+			reset := time.Date(2026, 12, 3, 9, 15, 0, 0, time.UTC).Unix()
+			if e != nil || a.Provider != "claude" || a.Issue != "" || len(p) != 2 || p[0].Key != "five_hour" || p[0].Used != 25.5 || p[0].Reset != reset || p[1].Key != "seven_day_opus" || p[1].Used != 0 || p[1].Reset != 0 {
+				t.Fatalf("bad Claude history: %+v %+v %v", a, p, e)
+			}
+			continue
+		}
 		if e != nil || len(p) != 1 || p[0].Seconds != 604800 || a.Plan != "pro" {
 			t.Fatalf("bad history: %+v %+v %v", a, p, e)
 		}
@@ -77,6 +93,44 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 		if p[0].Used != float64(expected) || a.Issue != issue || len(a.Current) != 1 || a.Current[0].Used != p[0].Used {
 			t.Fatalf("bad attribution: %+v %+v", a, p)
 		}
+	}
+}
+
+func TestLegacyCodexHistory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if got := defaultHistoryPath(); got != historyPath {
+		t.Fatalf("fresh install uses %q", got)
+	}
+	c, err := newCollector("http://127.0.0.1:8317", "test", legacyHistoryPath, defaultInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.db.Close()
+	f := credential{Index: "A", Provider: "codex"}
+	f.Claims.Account = "X"
+	const legacyID = "34f2e9be643a80c94d8c8aa2"
+	if got := f.id(); got != legacyID {
+		t.Fatalf("Codex history ID changed to %q", got)
+	}
+	at := time.Now().Unix()
+	if err := c.save(account{ID: legacyID, Index: "A", Checked: at}, []point{{Key: "main:0:18000", Used: 42, At: at}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultHistoryPath(); got != legacyHistoryPath {
+		t.Fatalf("upgrade uses %q", got)
+	}
+	s, err := c.snapshot()
+	if err != nil || len(s.Accounts) != 1 || s.Accounts[0].Provider != "codex" || s.Accounts[0].ID != f.id() || s.Accounts[0].Current[0].Used != 42 {
+		t.Fatalf("legacy snapshot: %+v %v", s, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(historyPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(historyPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultHistoryPath(); got != historyPath {
+		t.Fatalf("existing new database ignored: %q", got)
 	}
 }
 func TestInvalidAndUnknownWindow(t *testing.T) {

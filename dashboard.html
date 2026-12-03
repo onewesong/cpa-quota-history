@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Codex 额度历史</title>
+<title>CPA 额度历史</title>
 <style>
 :root{color-scheme:dark;--bg:#10151a;--panel:#171f25;--line:#2b3a43;--ink:#ebf3f1;--muted:#a5b8bf;--accent:#79e8bb}
 *{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;margin:0}main{max-width:1080px;margin:auto;padding:48px 24px}
@@ -9,10 +9,10 @@
 button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);background:#202b33;border-radius:8px;padding:9px 12px}button{cursor:pointer}button.primary{color:#0d201b;background:var(--accent);font-weight:700}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#key{max-width:100%}#legend span{display:inline-block;margin:4px 16px 8px 0}#chart{width:100%;height:320px;display:block}.warning{color:#ffd39b}label{color:var(--muted)}.point-list{padding-left:20px}summary{cursor:pointer}.panel h2{font-size:18px;margin:0 0 12px}
 </style>
 <main>
-<div class="kicker">CPA / CODEX QUOTA</div><h1>Codex 额度历史</h1><p class="muted">按上游凭证查看剩余比例、重置时间和历史采样。不是 Token 调用账单。</p>
+<h1>CPA 额度历史</h1><p class="muted">查看 Codex 和 Claude 账号的剩余额度、重置时间和历史趋势。</p>
 <section class="panel"><div class="tools"><label for="key">CPA 管理密钥</label><input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"><button class="primary" id="connect">连接 / 更新视图</button></div><p id="message" class="muted" role="status">填入 CPA 管理密钥后再读取数据。看板不会保存这个密钥。</p></section>
 <section id="content" hidden>
-<div class="tools"><label for="cred">上游凭证</label><select id="cred"></select><label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div>
+<div class="tools"><label for="provider">提供商</label><select id="provider"></select><label for="cred">账号</label><select id="cred"></select><label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div>
 <p id="updated" class="muted"></p><div id="tiles" class="tiles"></div>
 <section class="panel"><h2>额度剩余趋势</h2><div id="legend"></div><canvas id="chart" role="img" aria-label="额度剩余趋势图"></canvas><p class="muted">每次额度变化保留一个点；虚线表示间隔内没有观测到变化，不是逐时实测。采集失败不记作 0%。</p>
 <details><summary>最近 20 个观测点</summary><ol id="pointlist" class="point-list"></ol></details></section>
@@ -20,7 +20,9 @@ button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);b
 </main>
 <script>
 'use strict';
-const $=id=>document.getElementById(id), endpoint='/v0/management/cpa-codex-quota-history';
+const $=id=>document.getElementById(id), endpoint='/v0/management/cpa-quota-history';
+const providerNames={codex:'Codex',claude:'Claude'};
+const providerOf=a=>a.provider||'codex';
 const colors=['#79e8bb','#96a8ff','#ffb07c','#f37fac','#f3d269','#6cd4ed'];
 const displayTime=n=>n?new Date(n*1000).toLocaleString():'—';
 const remaining=p=>(100-Number(p.used)).toLocaleString(undefined,{maximumFractionDigits:2});
@@ -38,13 +40,21 @@ async function reload(){
   const s=await api('/status');if(my!==serial)return;
   active=true;accounts=s.accounts||[];
   $('message').textContent=s.error||(s.running?'正在采集。':'已读取。后台采集间隔 '+Math.round(s.interval/60)+' 分钟。');
-  const previous=$('cred').value;
-  $('cred').replaceChildren(...accounts.map(a=>{const o=el('option',a.label+'  ['+a.auth_index+']');o.value=a.id;return o}));
-  if(accounts.some(a=>a.id===previous))$('cred').value=previous;
+  const previous=$('provider').value;
+  const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>providerOf(a)===p));
+  $('provider').replaceChildren(...providers.map(p=>{const o=el('option',providerNames[p]);o.value=p;return o}));
+  if(providers.includes(previous))$('provider').value=previous;
+  showAccounts();
   $('content').hidden=accounts.length===0;
   if(!accounts.length){$('message').textContent+=(s.error?'':' 暂无样本，等待首次采集。');return;}
   await select(my);
  }catch(e){if(my===serial){active=false;$('message').textContent=e.message;$('content').hidden=true;}}
+}
+function showAccounts(){
+ const previous=$('cred').value;
+ const visible=accounts.filter(a=>providerOf(a)===$('provider').value);
+ $('cred').replaceChildren(...visible.map(a=>{const o=el('option',a.label+'  ['+a.auth_index+']');o.value=a.id;return o}));
+ if(visible.some(a=>a.id===previous))$('cred').value=previous;
 }
 async function select(my=++serial){
  const a=accounts.find(a=>a.id===$('cred').value);if(!a)return;
@@ -82,6 +92,7 @@ function draw(){
 }
 $('connect').onclick=()=>{const entered=$('key').value.trim();$('key').value='';if(entered)auth=entered;if(auth)reload();else $('message').textContent='请先输入管理密钥。'};
 $('key').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click()});
+$('provider').onchange=()=>{showAccounts();return select()};
 $('cred').onchange=()=>select();$('days').onchange=()=>select();
 window.addEventListener('resize',draw);
 setInterval(()=>{if(active&&!document.hidden)reload()},60000);

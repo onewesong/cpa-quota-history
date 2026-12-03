@@ -1,4 +1,4 @@
-module cpa-codex-quota-history
+module cpa-quota-history
 
 go 1.26.10
 

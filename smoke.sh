@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${1:?usage: smoke.sh /path/to/CPA /path/to/cpa-codex-quota-history.so}"
+: "${1:?usage: smoke.sh /path/to/CPA /path/to/cpa-quota-history.so}"
 : "${2:?missing plugin}"
 CPA=$(realpath "$1")
 PLUGIN=$(realpath "$2")
@@ -9,7 +9,7 @@ PID=''
 trap 'if [[ -n "$PID" ]]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; rm -rf "$d"' EXIT
 cd "$d"
 mkdir -p plugins auth
-cp "$PLUGIN" plugins/cpa-codex-quota-history.so
+cp "$PLUGIN" plugins/cpa-quota-history.so
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 cat > cpa.yaml <<CFG
 config-version: 8
@@ -26,7 +26,7 @@ plugins:
   enabled: true
   dir: "$d/plugins"
   configs:
-    cpa-codex-quota-history:
+    cpa-quota-history:
       enabled: true
 CFG
 export CPA_QUOTA_LOCAL_URL="http://127.0.0.1:$port"
@@ -35,17 +35,17 @@ export CPA_QUOTA_HISTORY_DB="$d/history.sqlite3"
 unset MANAGEMENT_PASSWORD
 "$CPA" --local-model -config "$d/cpa.yaml" > "$d/server.log" 2>&1 &
 PID=$!
-resource="$CPA_QUOTA_LOCAL_URL/v0/resource/plugins/cpa-codex-quota-history/dashboard"
-api="$CPA_QUOTA_LOCAL_URL/v0/management/cpa-codex-quota-history"
+resource="$CPA_QUOTA_LOCAL_URL/v0/resource/plugins/cpa-quota-history/dashboard"
+api="$CPA_QUOTA_LOCAL_URL/v0/management/cpa-quota-history"
 header="Authorization: Bearer $CPA_QUOTA_MANAGEMENT_KEY"
 ok=false
 for _ in $(seq 1 60); do
-  if curl -sSf "$resource" -o page 2>/dev/null && grep -q 'Codex 额度历史' page; then ok=true;break;fi
+  if curl -sSf "$resource" -o page 2>/dev/null && grep -q 'CPA 额度历史' page; then ok=true;break;fi
   sleep .25
 done
 if [[ $ok != true ]]; then cat "$d/server.log"; exit 1; fi
 [[ $(curl -sS -o unauthorized -w '%{http_code}' "$api/status") == 401 ]]
-[[ $(curl -sS -o /dev/null -w '%{http_code}' "$CPA_QUOTA_LOCAL_URL/v0/resource/plugins/cpa-codex-quota-history/history") == 404 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$CPA_QUOTA_LOCAL_URL/v0/resource/plugins/cpa-quota-history/history") == 404 ]]
 [[ $(curl -sS -o /dev/null -H "$header" -w '%{http_code}' "$api/history?id=invalid&days=7") == 400 ]]
 curl -sSf -H "$header" "$api/status" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["accounts"]==[] and d["interval"]==300'
 sleep 4

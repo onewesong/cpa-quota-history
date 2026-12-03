@@ -15,9 +15,11 @@ import (
 	"time"
 )
 
-const pluginID = "cpa-codex-quota-history"
+const pluginID = "cpa-quota-history"
 const route = "/v0/management/" + pluginID
 const pageRoute = "/v0/resource/plugins/" + pluginID + "/dashboard"
+const historyPath = "plugins/" + pluginID + "-data/history.sqlite3"
+const legacyHistoryPath = "plugins/cpa-codex-quota-history-data/history.sqlite3"
 
 //go:embed dashboard.html
 var dashboard []byte
@@ -46,7 +48,7 @@ func start() {
 	}
 	path := os.Getenv("CPA_QUOTA_HISTORY_DB")
 	if path == "" {
-		path = "plugins/" + pluginID + "-data/history.sqlite3"
+		path = defaultHistoryPath()
 	}
 	interval := defaultInterval
 	if t, e := strconv.Atoi(os.Getenv("CPA_QUOTA_INTERVAL_SECONDS")); e == nil && t >= 300 && t <= 86400 {
@@ -81,6 +83,17 @@ func start() {
 		}
 	}()
 }
+
+func defaultHistoryPath() string {
+	if _, err := os.Stat(historyPath); !os.IsNotExist(err) {
+		return historyPath
+	}
+	if _, err := os.Stat(legacyHistoryPath); !os.IsNotExist(err) {
+		return legacyHistoryPath
+	}
+	return historyPath
+}
+
 func halt() {
 	service.Lock()
 	defer service.Unlock()
@@ -113,7 +126,7 @@ func answer(status int, data any) httpResponse {
 func dispatch(method string, raw []byte) (any, error) {
 	switch method {
 	case "plugin.register", "plugin.reconfigure":
-		return map[string]any{"schema_version": 6, "metadata": map[string]string{"Name": pluginID, "Version": "0.1.0", "Author": "onewesong", "GitHubRepository": "https://github.com/onewesong/codex-usage-ui"}, "capabilities": map[string]bool{"management_api": true}}, nil
+		return map[string]any{"schema_version": 6, "metadata": map[string]string{"Name": pluginID, "Version": "0.1.0", "Author": "onewesong", "GitHubRepository": "https://github.com/onewesong/cpa-quota-history"}, "capabilities": map[string]bool{"management_api": true}}, nil
 	case "plugin.quiesce", "plugin.shutdown":
 		halt()
 		return nil, nil
@@ -121,7 +134,7 @@ func dispatch(method string, raw []byte) (any, error) {
 		start()
 		return map[string]any{
 			"routes":    []map[string]string{{"Method": "GET", "Path": route + "/status"}, {"Method": "GET", "Path": route + "/history"}},
-			"resources": []map[string]string{{"Path": "/dashboard", "Menu": "Codex 额度历史", "Description": "按上游 Codex 凭证查看额度快照和历史走势"}},
+			"resources": []map[string]string{{"Path": "/dashboard", "Menu": "CPA 额度历史", "Description": "查看 Codex 和 Claude 账号的额度快照和历史走势"}},
 		}, nil
 	case "management.handle":
 		var req struct {

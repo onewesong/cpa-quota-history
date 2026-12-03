@@ -24,6 +24,7 @@ import (
 )
 
 const usageURL = "https://chatgpt.com/backend-api/wham/usage"
+const claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 const defaultInterval = 5 * time.Minute
 const retention = 90 * 24 * time.Hour
 
@@ -60,12 +61,30 @@ type credential struct {
 	} `json:"id_token"`
 }
 
+func (c credential) provider() string {
+	if c.Provider != "" {
+		return strings.ToLower(c.Provider)
+	}
+	return strings.ToLower(c.Type)
+}
+
 func (c credential) id() string {
 	// Credential and workspace must both match. Never merge different members on workspace ID alone.
-	sum := sha256.Sum256([]byte(c.Index + "\x00" + c.Claims.Account))
+	identity := c.Index + "\x00" + c.Claims.Account
+	if c.provider() == "claude" {
+		identity = "claude\x00" + c.Index
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:12])
 }
-func (c credential) label() string { return "Codex · " + c.id()[:8] }
+
+func (c credential) label() string {
+	name := "Codex"
+	if c.provider() == "claude" {
+		name = "Claude"
+	}
+	return name + " · " + c.id()[:8]
+}
 
 type point struct {
 	Key     string  `json:"key"`
@@ -78,14 +97,15 @@ type point struct {
 	Reached *bool   `json:"reached"`
 }
 type account struct {
-	ID      string  `json:"id"`
-	Index   string  `json:"auth_index"`
-	Label   string  `json:"label"`
-	Plan    string  `json:"plan"`
-	Checked int64   `json:"checked"`
-	Success int64   `json:"success"`
-	Issue   string  `json:"issue"`
-	Current []point `json:"current"`
+	ID       string  `json:"id"`
+	Index    string  `json:"auth_index"`
+	Provider string  `json:"provider"`
+	Label    string  `json:"label"`
+	Plan     string  `json:"plan"`
+	Checked  int64   `json:"checked"`
+	Success  int64   `json:"success"`
+	Issue    string  `json:"issue"`
+	Current  []point `json:"current"`
 }
 type snapshot struct {
 	Accounts []account `json:"accounts"`
@@ -234,16 +254,14 @@ func (c *collector) list(ctx context.Context) ([]credential, error) {
 			return nil, e
 		}
 		for _, a := range reply.Files {
-			p := a.Provider
-			if p == "" {
-				p = a.Type
-			}
-			if !strings.EqualFold(p, "codex") || a.Runtime || a.Index == "" || !strings.EqualFold(a.Kind, "oauth") {
+			p := a.provider()
+			if (p != "codex" && p != "claude") || a.Runtime || a.Index == "" || !strings.EqualFold(a.Kind, "oauth") {
 				continue
 			}
-			if !seen[a.Index] {
+			key := p + "\x00" + a.Index
+			if !seen[key] {
 				result = append(result, a)
-				seen[a.Index] = true
+				seen[key] = true
 			}
 		}
 		if !reply.More {
@@ -253,29 +271,42 @@ func (c *collector) list(ctx context.Context) ([]credential, error) {
 	return nil, errors.New("凭证分页超过采集上限")
 }
 
-func (c *collector) fetch(ctx context.Context, a credential) (rawUsage, error) {
+func (c *collector) fetch(ctx context.Context, a credential, at int64) ([]point, string, error) {
+	if a.provider() == "claude" {
+		pts, err := c.fetchClaude(ctx, a, at)
+		return pts, "", err
+	}
 	var u rawUsage
 	if a.Claims.Account == "" {
-		return u, errors.New("凭证缺少上游账号标识，未查询")
+		return nil, "", errors.New("凭证缺少上游账号标识，未查询")
 	}
-	payload := map[string]any{"auth_index": a.Index, "method": "GET", "url": usageURL, "header": map[string]string{"Authorization": "Bearer $TOKEN$", "Accept": "application/json", "ChatGPT-Account-Id": a.Claims.Account}}
+	if err := c.fetchUsage(ctx, a.Index, "Codex", usageURL, map[string]string{"ChatGPT-Account-Id": a.Claims.Account}, &u); err != nil {
+		return nil, "", err
+	}
+	if u.Account != "" && u.Account != a.Claims.Account {
+		return nil, "", errors.New("额度响应账号标识不一致，已丢弃")
+	}
+	return quotaPoints(u, at), u.Plan, nil
+}
+
+func (c *collector) fetchUsage(ctx context.Context, index, provider, target string, headers map[string]string, usage any) error {
+	headers["Authorization"] = "Bearer $TOKEN$"
+	headers["Accept"] = "application/json"
+	payload := map[string]any{"auth_index": index, "method": "GET", "url": target, "header": headers}
 	var result struct {
 		Status int    `json:"status_code"`
 		Body   string `json:"body"`
 	}
 	if e := c.api(ctx, "POST", "/requests/api-call", payload, &result); e != nil {
-		return u, e
+		return e
 	}
 	if result.Status != 200 {
-		return u, fmt.Errorf("Codex 额度接口 HTTP %d", result.Status)
+		return fmt.Errorf("%s 额度接口 HTTP %d", provider, result.Status)
 	}
-	if json.Unmarshal([]byte(result.Body), &u) != nil {
-		return u, errors.New("无法解析 Codex 额度响应")
+	if json.Unmarshal([]byte(result.Body), usage) != nil {
+		return fmt.Errorf("无法解析 %s 额度响应", provider)
 	}
-	if u.Account != "" && u.Account != a.Claims.Account {
-		return rawUsage{}, errors.New("额度响应账号标识不一致，已丢弃")
-	}
-	return u, nil
+	return nil
 }
 func equalBool(a, b *bool) bool {
 	if a == nil || b == nil {
@@ -383,25 +414,20 @@ func (c *collector) cycle(ctx context.Context) {
 	for range 4 {
 		wg.Go(func() {
 			for f := range jobs {
-				a := account{ID: f.id(), Index: f.Index, Label: f.label(), Checked: time.Now().Unix()}
+				a := account{ID: f.id(), Index: f.Index, Provider: f.provider(), Label: f.label(), Checked: time.Now().Unix()}
 				var pts []point
 				if f.Disabled {
 					a.Issue = "凭证已停用，未查询"
 				} else {
-					u, err := c.fetch(ctx, f)
+					var err error
+					pts, a.Plan, err = c.fetch(ctx, f, a.Checked)
 					if err != nil {
 						if ctx.Err() != nil {
 							continue
 						}
 						a.Issue = err.Error()
-					} else {
-						pts = quotaPoints(u, a.Checked)
-						if len(pts) == 0 {
-							a.Issue = "上游未返回可识别的额度窗口"
-						}
-					}
-					if len(pts) > 0 {
-						a.Plan = u.Plan
+					} else if len(pts) == 0 {
+						a.Issue = "上游未返回可识别的额度窗口"
 					}
 				}
 				if e := c.save(a, pts); e != nil {
@@ -445,6 +471,9 @@ func (c *collector) snapshot() (snapshot, error) {
 		}
 		if e = json.Unmarshal(b, &a); e != nil {
 			return s, e
+		}
+		if a.Provider == "" {
+			a.Provider = "codex"
 		}
 		s.Accounts = append(s.Accounts, a)
 	}
