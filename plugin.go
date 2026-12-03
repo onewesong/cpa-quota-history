@@ -19,7 +19,6 @@ const pluginID = "cpa-quota-history"
 const route = "/v0/management/" + pluginID
 const pageRoute = "/v0/resource/plugins/" + pluginID + "/dashboard"
 const historyPath = "plugins/" + pluginID + "-data/history.sqlite3"
-const legacyHistoryPath = "plugins/cpa-codex-quota-history-data/history.sqlite3"
 
 //go:embed dashboard.html
 var dashboard []byte
@@ -48,7 +47,7 @@ func start() {
 	}
 	path := os.Getenv("CPA_QUOTA_HISTORY_DB")
 	if path == "" {
-		path = defaultHistoryPath()
+		path = historyPath
 	}
 	interval := defaultInterval
 	if t, e := strconv.Atoi(os.Getenv("CPA_QUOTA_INTERVAL_SECONDS")); e == nil && t >= 300 && t <= 86400 {
@@ -82,16 +81,6 @@ func start() {
 			}
 		}
 	}()
-}
-
-func defaultHistoryPath() string {
-	if _, err := os.Stat(historyPath); !os.IsNotExist(err) {
-		return historyPath
-	}
-	if _, err := os.Stat(legacyHistoryPath); !os.IsNotExist(err) {
-		return legacyHistoryPath
-	}
-	return historyPath
 }
 
 func halt() {

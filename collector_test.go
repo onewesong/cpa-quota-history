@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -104,43 +103,6 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 	}
 }
 
-func TestLegacyCodexHistory(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if got := defaultHistoryPath(); got != historyPath {
-		t.Fatalf("fresh install uses %q", got)
-	}
-	c, err := newCollector("http://127.0.0.1:8317", "test", legacyHistoryPath, defaultInterval)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.db.Close()
-	f := credential{Index: "A", Provider: "codex"}
-	f.Claims.Account = "X"
-	const legacyID = "34f2e9be643a80c94d8c8aa2"
-	if got := f.id(); got != legacyID {
-		t.Fatalf("Codex history ID changed to %q", got)
-	}
-	at := time.Now().Unix()
-	if err := c.save(account{ID: legacyID, Index: "A", Checked: at}, []point{{Key: "main:0:18000", Used: 42, At: at}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := defaultHistoryPath(); got != legacyHistoryPath {
-		t.Fatalf("upgrade uses %q", got)
-	}
-	s, err := c.snapshot()
-	if err != nil || len(s.Accounts) != 1 || s.Accounts[0].Provider != "codex" || s.Accounts[0].ID != f.id() || s.Accounts[0].Current[0].Used != 42 {
-		t.Fatalf("legacy snapshot: %+v %v", s, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(historyPath), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(historyPath, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := defaultHistoryPath(); got != historyPath {
-		t.Fatalf("existing new database ignored: %q", got)
-	}
-}
 func TestInvalidAndUnknownWindow(t *testing.T) {
 	var u rawUsage
 	json.Unmarshal([]byte(`{"rate_limit":{"primary_window":{"reset_at":123,"limit_window_seconds":18000},"secondary_window":{"used_percent":101}},"additional_rate_limits":[{"limit_name":"Code review","metered_feature":"review","rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":604800}}}]}`), &u)

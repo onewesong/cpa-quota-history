@@ -101,10 +101,6 @@ docker compose up -d
 
 如果临时新建 OAuth 凭证，请按 [CPA 官方 Docker Compose 文档](https://help.router-for.me/docker/docker-compose) 映射需要的回调端口。已运行 CPA 容器的用户可以在现有配置中启用插件、挂载安装包和历史库目录，并将 `CPA_QUOTA_MANAGEMENT_KEY` 设为该实例现有的管理密钥。
 
-### 从早期 Codex 专版升级
-
-停用旧的 `cpa-codex-quota-history`，再启用 `cpa-quota-history`。如果曾设置 `CPA_QUOTA_HISTORY_DB`，保留原值。使用默认路径且新数据库尚未创建时，插件会继续使用旧的 `plugins/cpa-codex-quota-history-data/history.sqlite3`。现有 Codex 数据会显示在 Codex 筛选项下。
-
 ## 可选配置
 
 | 环境变量 | 默认值 | 用途 |

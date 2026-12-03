@@ -488,9 +488,6 @@ func (c *collector) snapshot() (snapshot, error) {
 		if e = json.Unmarshal(b, &a); e != nil {
 			return s, e
 		}
-		if a.Provider == "" {
-			a.Provider = "codex"
-		}
 		s.Accounts = append(s.Accounts, a)
 	}
 	return s, rs.Err()

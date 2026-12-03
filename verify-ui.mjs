@@ -35,7 +35,7 @@ async function setup(stored=new Map(),interval=300){
    requests.push([url,opts.headers.Authorization]);
    if(opts.headers.Authorization!=='Bearer fixture-key')return {status:401};
    const accounts=[
-    {id:'fixture',auth_index:'auth-A',label:'Codex A',checked:now,success:now,current:[point]},
+    {id:'fixture',provider:'codex',auth_index:'auth-A',label:'Codex A',checked:now,success:now,current:[point]},
     {id:'claude',provider:'claude',auth_index:'auth-B',label:'Claude B',checked:now,success:now,current:[claudePoint]}
    ];
    return {ok:true,json:async()=>url.endsWith('/status')?{accounts,interval}:url.includes('id=claude')?[claudePoint]:[point]};

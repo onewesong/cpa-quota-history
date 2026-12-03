@@ -40,7 +40,6 @@ button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);b
 'use strict';
 const $=id=>document.getElementById(id), endpoint='/v0/management/cpa-quota-history';
 const providerNames={codex:'Codex',claude:'Claude'};
-const providerOf=a=>a.provider||'codex';
 const colors=['#79e8bb','#96a8ff','#ffb07c','#f37fac','#f3d269','#6cd4ed'];
 const displayTime=n=>n?new Date(n*1000).toLocaleString():'—';
 const remaining=p=>(100-Number(p.used)).toLocaleString(undefined,{maximumFractionDigits:2});
@@ -106,7 +105,7 @@ async function reload(){
   $('refresh-tooltip').textContent='后台每 '+minutes+' 分钟'+(seconds?' '+seconds+' 秒':'')+'采集一次';
   showStatus(s.error||(s.running?'正在采集。':accounts.length?'':'暂无样本，等待首次采集。'));
   const previous=$('provider').value;
-  const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>providerOf(a)===p));
+  const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>a.provider===p));
   $('provider').replaceChildren(...providers.map(p=>{const o=el('option',providerNames[p]);o.value=p;return o}));
   if(providers.includes(previous))$('provider').value=previous;
   showAccounts();
@@ -117,7 +116,7 @@ async function reload(){
 }
 function showAccounts(){
  const previous=$('cred').value;
- const visible=accounts.filter(a=>providerOf(a)===$('provider').value);
+ const visible=accounts.filter(a=>a.provider===$('provider').value);
  $('cred').replaceChildren(...visible.map(a=>{const o=el('option',a.label+'  ['+a.auth_index+']');o.value=a.id;return o}));
  if(visible.some(a=>a.id===previous))$('cred').value=previous;
 }
