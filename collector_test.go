@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,11 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-only" {
 			t.Error("missing management key")
 		}
-		w.Write([]byte(`{"files":[{"auth_index":"A","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"X"}},{"auth_index":"B","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"Y"}},{"auth_index":"C","type":"Claude","account_type":"oauth"},{"auth_index":"ignored","provider":"claude","account_type":"api_key"}]}`))
+		payload := `{"files":[{"auth_index":"A","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"X"},"name":"codex-work.json","email":"original@example.test"},{"auth_index":"B","provider":"codex","account_type":"oauth","id_token":{"chatgpt_account_id":"Y"},"name":"codex-other.JSON"},{"auth_index":"C","type":"Claude","account_type":"oauth","project_id":"project-1","name":"claude.json"},{"auth_index":"ignored","provider":"claude","account_type":"api_key"}]}`
+		if cycle.Load() > 0 {
+			payload = strings.Replace(payload, "original@example.test", "renamed@example.test", 1)
+		}
+		w.Write([]byte(payload))
 	})
 	mux.HandleFunc("/v8/management/requests/api-call", func(w http.ResponseWriter, r *http.Request) {
 		var p struct {
@@ -75,6 +80,9 @@ func TestCollectTwoCredentialsAndIsolateFailures(t *testing.T) {
 		t.Fatalf("snapshot: %+v %v", s, err)
 	}
 	for _, a := range s.Accounts {
+		if want := map[string]string{"A": "renamed@example.test", "B": "codex-other", "C": "project-1"}[a.Index]; a.Label != want {
+			t.Fatalf("account %s: label = %q, want %q", a.Index, a.Label, want)
+		}
 		p, e := c.history(a.ID, time.Now().Add(-24*time.Hour).Unix())
 		if a.Index == "C" {
 			reset := time.Date(2026, 12, 3, 9, 15, 0, 0, time.UTC).Unix()

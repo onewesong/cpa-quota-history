@@ -54,6 +54,9 @@ type credential struct {
 	Provider string `json:"provider"`
 	Type     string `json:"type"`
 	Kind     string `json:"account_type"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Project  string `json:"project_id"`
 	Disabled bool   `json:"disabled"`
 	Runtime  bool   `json:"runtime_only"`
 	Claims   struct {
@@ -79,6 +82,19 @@ func (c credential) id() string {
 }
 
 func (c credential) label() string {
+	// Match the CPA Auth Files card. Only read the fields it uses for the display identity.
+	if email := strings.TrimSpace(c.Email); email != "" {
+		return email
+	}
+	if project := strings.TrimSpace(c.Project); project != "" {
+		return project
+	}
+	if file := strings.TrimSpace(c.Name); file != "" {
+		if len(file) > len(".json") && strings.EqualFold(file[len(file)-len(".json"):], ".json") {
+			return file[:len(file)-len(".json")]
+		}
+		return file
+	}
 	name := "Codex"
 	if c.provider() == "claude" {
 		name = "Claude"
