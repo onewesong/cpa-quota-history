@@ -1,0 +1,82 @@
+# Codex 额度历史
+
+在 CLIProxyAPI（CPA）管理中心查看多个 Codex 账号的剩余额度、重置时间和历史趋势。插件在后台采集上游 Codex 配额，并将历史保存在本地 SQLite。
+
+## 可以看什么
+
+- **按账号查看额度。** 用 CPA 的 `auth_index` 区分 Codex OAuth 凭证，查看上游提供的额度窗口、剩余百分比和重置时间。
+- **回看用量变化。** 看板提供 24 小时、7 天、30 天和 90 天视图。启用后开始积累数据，额度状态变化时写入历史。
+- **了解采集状态。** 默认每 5 分钟检查一次。采集失败时保留最近一次成功的数据，并显示失败状态。
+
+## 首发兼容性
+
+| 项目 | v0.1.0 |
+| --- | --- |
+| CPA | 单机 CLIProxyAPI v8.1.11 |
+| 安装包 | Linux amd64（x86-64），glibc 2.34 或更高版本 |
+| 账号 | 已在 CPA 中配置的 Codex OAuth 账号 |
+
+CPA Home、Alpine（musl）、macOS 和 ARM64 尚未验证。
+
+## 安装与启用
+
+### 从 CPA 插件商店安装
+
+商店收录后，在 CPA 管理中心的插件商店搜索 **Codex 额度历史**（`cpa-codex-quota-history`），安装并确认已启用插件。然后完成下方的管理密钥配置。
+
+### 手动安装
+
+1. 从 [GitHub Releases](../../releases) 下载对应版本的 Linux amd64 ZIP 和 `checksums.txt`。在同一目录运行 `sha256sum -c checksums.txt` 校验安装包。
+2. 解压后，把 `cpa-codex-quota-history.so` 放进 CPA 配置的插件目录。
+3. 将以下配置合并到现有的 `plugins` 配置下。若已自定义 `dir`，继续使用实际目录。
+
+   ```yaml
+   plugins:
+     enabled: true
+     dir: plugins
+     configs:
+       cpa-codex-quota-history:
+         enabled: true
+   ```
+
+### 配置管理密钥并打开看板
+
+1. 在运行 CPA 的进程或容器中，将 `CPA_QUOTA_MANAGEMENT_KEY` 设为现有 CPA 管理密钥的原文。若该进程已设置 `MANAGEMENT_PASSWORD`，插件会在前者为空时复用它。请通过服务的环境变量或密钥配置注入，保持本地管理访问即可。
+2. 重启 CPA。在同一 CPA 实例的管理中心打开 **Codex 额度历史**，也可直接访问 `/v0/resource/plugins/cpa-codex-quota-history/dashboard`。
+3. 按页面提示输入 CPA 管理密钥，选择 Codex 账号查看数据。后台采集会在关闭页面后继续运行。
+
+## 可选配置
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `CPA_QUOTA_LOCAL_URL` | `http://127.0.0.1:8317` | CPA 的本机 HTTP 地址，仅接受回环 IP。反向代理终止 TLS 时，填写 CPA 内部 HTTP 地址。 |
+| `CPA_QUOTA_HISTORY_DB` | `plugins/cpa-codex-quota-history-data/history.sqlite3` | 历史库路径。相对路径从 CPA 工作目录解析。Docker 部署时，把数据库所在目录挂载到持久卷。 |
+| `CPA_QUOTA_INTERVAL_SECONDS` | `300` | 采集间隔，支持 300–86400 秒。 |
+
+## 数据与权限
+
+- 插件通过本机 CPA 管理 API 读取 Codex OAuth 凭证列表，由 CPA 使用选定凭证请求上游额度接口。看板读取账号和历史数据需要 CPA 管理鉴权。
+- 插件对额度做只读采集。SQLite 存储额度快照与历史，管理密钥和 OAuth Token 不入库。看板中输入的管理密钥仅保留在当前页面内存。
+- 额度回升是一次采样结果，可能来自不同的上游变化。历史数据从启用后开始记录，当前版本不导入原 Streamlit 数据库。重建凭证导致 `auth_index` 变化时会开始新的历史序列。
+- 如果后台管理鉴权失败，插件会停止重试。确认服务使用的管理密钥后重启 CPA。
+
+## 从源码构建
+
+使用 Go 1.26.10 和 C 编译器。在 Linux 构建环境中运行：
+
+```bash
+CGO_ENABLED=1 go test -buildvcs=false ./...
+CGO_ENABLED=1 go build -buildvcs=false -trimpath -buildmode=c-shared \
+  -ldflags="-s -w" -o cpa-codex-quota-history.so .
+```
+
+使用 Linux 版 CLIProxyAPI v8.1.11 运行集成检查。脚本使用独立配置和测试数据。
+
+```bash
+./smoke.sh /path/to/cli-proxy-api ./cpa-codex-quota-history.so
+node verify-ui.mjs
+```
+
+## 致谢
+
+本插件源自 [codex-usage-ui](https://github.com/onewesong/codex-usage-ui)。原生插件 ABI 参考 [CLIProxyAPI v8.1.11 的示例](https://github.com/router-for-me/CLIProxyAPI/tree/v8.1.11/examples/plugin/management-api)，对应许可声明见 [NOTICE-CPA-ABI.txt](NOTICE-CPA-ABI.txt)。

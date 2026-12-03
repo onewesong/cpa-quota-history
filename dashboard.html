@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codex 额度历史</title>
+<style>
+:root{color-scheme:dark;--bg:#10151a;--panel:#171f25;--line:#2b3a43;--ink:#ebf3f1;--muted:#a5b8bf;--accent:#79e8bb}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;margin:0}main{max-width:1080px;margin:auto;padding:48px 24px}
+.kicker{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--accent)}h1{font-size:clamp(2rem,6vw,3.4rem);margin:.2em 0}.muted,small{color:var(--muted)}.panel,.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:15px 0}.tools,.tiles{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.tile{flex:1 1 190px;margin:0}.tile strong{display:block;font-size:2rem;margin:8px 0}.tile small{display:block}
+button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);background:#202b33;border-radius:8px;padding:9px 12px}button{cursor:pointer}button.primary{color:#0d201b;background:var(--accent);font-weight:700}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#key{max-width:100%}#legend span{display:inline-block;margin:4px 16px 8px 0}#chart{width:100%;height:320px;display:block}.warning{color:#ffd39b}label{color:var(--muted)}.point-list{padding-left:20px}summary{cursor:pointer}.panel h2{font-size:18px;margin:0 0 12px}
+</style>
+<main>
+<div class="kicker">CPA / CODEX QUOTA</div><h1>Codex 额度历史</h1><p class="muted">按上游凭证查看剩余比例、重置时间和历史采样。不是 Token 调用账单。</p>
+<section class="panel"><div class="tools"><label for="key">CPA 管理密钥</label><input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"><button class="primary" id="connect">连接 / 更新视图</button></div><p id="message" class="muted" role="status">填入 CPA 管理密钥后再读取数据。看板不会保存这个密钥。</p></section>
+<section id="content" hidden>
+<div class="tools"><label for="cred">上游凭证</label><select id="cred"></select><label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div>
+<p id="updated" class="muted"></p><div id="tiles" class="tiles"></div>
+<section class="panel"><h2>额度剩余趋势</h2><div id="legend"></div><canvas id="chart" role="img" aria-label="额度剩余趋势图"></canvas><p class="muted">每次额度变化保留一个点；虚线表示间隔内没有观测到变化，不是逐时实测。采集失败不记作 0%。</p>
+<details><summary>最近 20 个观测点</summary><ol id="pointlist" class="point-list"></ol></details></section>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), endpoint='/v0/management/cpa-codex-quota-history';
+const colors=['#79e8bb','#96a8ff','#ffb07c','#f37fac','#f3d269','#6cd4ed'];
+const displayTime=n=>n?new Date(n*1000).toLocaleString():'—';
+const remaining=p=>(100-Number(p.used)).toLocaleString(undefined,{maximumFractionDigits:2});
+let auth='',accounts=[],points=[],serial=0,active=false;
+function el(tag,text,cls){const a=document.createElement(tag);if(text!==undefined)a.textContent=text;if(cls)a.className=cls;return a}
+async function api(path){
+ const res=await fetch(endpoint+path,{headers:{Authorization:'Bearer '+auth},cache:'no-store',redirect:'error'});
+ if(res.status===401||res.status===403)throw new Error('管理密钥无效，或 CPA 不允许从此地址访问管理接口。');
+ if(!res.ok){const x=await res.json().catch(()=>({}));throw new Error(x.error||'管理接口 HTTP '+res.status);}
+ return res.json();
+}
+async function reload(){
+ let my=++serial;
+ try{
+  const s=await api('/status');if(my!==serial)return;
+  active=true;accounts=s.accounts||[];
+  $('message').textContent=s.error||(s.running?'正在采集。':'已读取。后台采集间隔 '+Math.round(s.interval/60)+' 分钟。');
+  const previous=$('cred').value;
+  $('cred').replaceChildren(...accounts.map(a=>{const o=el('option',a.label+'  ['+a.auth_index+']');o.value=a.id;return o}));
+  if(accounts.some(a=>a.id===previous))$('cred').value=previous;
+  $('content').hidden=accounts.length===0;
+  if(!accounts.length){$('message').textContent+=(s.error?'':' 暂无样本，等待首次采集。');return;}
+  await select(my);
+ }catch(e){if(my===serial){active=false;$('message').textContent=e.message;$('content').hidden=true;}}
+}
+async function select(my=++serial){
+ const a=accounts.find(a=>a.id===$('cred').value);if(!a)return;
+ $('updated').textContent=(a.plan?'订阅：'+a.plan+' · ':'')+'最近检查 '+displayTime(a.checked)+' · 最近成功 '+displayTime(a.success)+(a.issue?' · '+a.issue:'');
+ $('updated').className=a.issue?'warning':'muted';
+ $('tiles').replaceChildren(...(a.current||[]).map(p=>{const t=el('div',undefined,'tile');t.append(el('span',p.label),el('strong',remaining(p)+'%'),el('small','重置 '+displayTime(p.reset)));return t}));
+ points=[];draw();
+ try{const rows=await api('/history?'+new URLSearchParams({id:a.id,days:$('days').value}));if(my===serial){points=rows;draw();}}
+ catch(e){if(my===serial)$('message').textContent=e.message}
+}
+function draw(){
+ const cv=$('chart'), w=cv.clientWidth, h=cv.clientHeight, d=window.devicePixelRatio||1;
+ if(!w||!h)return;cv.width=w*d;cv.height=h*d;
+ const ctx=cv.getContext('2d');ctx.scale(d,d);
+ const left=43,right=w-15,top=12,bottom=h-34;
+ const end=Math.floor(Date.now()/1000),start=end-(Number($('days').value)||7)*86400;
+ const x=t=>left+(Math.max(start,Math.min(t,end))-start)/(end-start)*(right-left);
+ const y=v=>bottom-v/100*(bottom-top);
+ ctx.font='11px system-ui';ctx.fillStyle='#a5b8bf';ctx.strokeStyle='#2b3a43';
+ for(const n of [0,25,50,75,100]){const py=y(n);ctx.fillText(n+'%',0,py+4);ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke()}
+ ctx.fillText(new Date(start*1000).toLocaleDateString(),left,bottom+22);ctx.textAlign='right';ctx.fillText(new Date(end*1000).toLocaleDateString(),right,bottom+22);ctx.textAlign='left';
+ const group=new Map();for(const p of points){if(!group.has(p.key))group.set(p.key,[]);group.get(p.key).push(p);}
+ $('legend').replaceChildren();$('pointlist').replaceChildren(...points.filter(p=>p.at>=start).slice(-20).reverse().map(p=>el('li',displayTime(p.at)+' · '+p.label+' · '+remaining(p)+'% · 重置 '+displayTime(p.reset))));
+ if(!group.size){ctx.fillText('当前范围没有历史样本',left+12,top+26);return;}
+ let i=0;
+ for(const g of group.values()){
+  const color=colors[i++%colors.length],tag=el('span','● '+g[0].label);tag.style.color=color;$('legend').append(tag);
+  ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.7;
+  let prev;
+  for(const p of g){const px=x(p.at),py=y(100-p.used);
+   if(prev){const yy=y(100-prev.used);ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(x(prev.at),yy);ctx.lineTo(px,yy);ctx.lineTo(px,py);ctx.stroke();ctx.setLineDash([])}
+   if(p.at>=start){ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();}prev=p;
+  }
+ }
+}
+$('connect').onclick=()=>{const entered=$('key').value.trim();$('key').value='';if(entered)auth=entered;if(auth)reload();else $('message').textContent='请先输入管理密钥。'};
+$('key').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click()});
+$('cred').onchange=()=>select();$('days').onchange=()=>select();
+window.addEventListener('resize',draw);
+setInterval(()=>{if(active&&!document.hidden)reload()},60000);
+</script>
+</html>
