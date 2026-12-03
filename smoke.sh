@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${1:?usage: smoke.sh /path/to/CPA /path/to/cpa-quota-history.so}"
+: "${1:?usage: smoke.sh /path/to/CPA /path/to/plugin}"
 : "${2:?missing plugin}"
+case $(uname -s) in
+  Linux) library=cpa-quota-history.so ;;
+  Darwin) library=cpa-quota-history.dylib ;;
+  *) echo "unsupported smoke test platform" >&2; exit 1 ;;
+esac
 CPA=$(realpath "$1")
 PLUGIN=$(realpath "$2")
 d=$(mktemp -d)
@@ -9,7 +14,7 @@ PID=''
 trap 'if [[ -n "$PID" ]]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; rm -rf "$d"' EXIT
 cd "$d"
 mkdir -p plugins auth
-cp "$PLUGIN" plugins/cpa-quota-history.so
+cp "$PLUGIN" "plugins/$library"
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 cat > cpa.yaml <<CFG
 config-version: 8

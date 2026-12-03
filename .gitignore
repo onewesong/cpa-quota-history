@@ -5,6 +5,8 @@
 /cpa-quota-history.h
 /checksums.txt
 /SHA256SUMS
+/dist/
+/release-assets/
 
 *.sqlite
 *.sqlite3

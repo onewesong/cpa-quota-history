@@ -1,0 +1,14 @@
+version: 2
+project_name: cpa-quota-history
+
+# The Actions matrix builds and tests each CGO library with a native toolchain.
+builds:
+  - skip: true
+
+checksum:
+  disable: true
+
+release:
+  extra_files:
+    - glob: './release-assets/cpa-quota-history_{{ .Version }}_*.zip'
+    - glob: './release-assets/checksums.txt'

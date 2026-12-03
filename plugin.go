@@ -20,6 +20,8 @@ const route = "/v0/management/" + pluginID
 const pageRoute = "/v0/resource/plugins/" + pluginID + "/dashboard"
 const historyPath = "plugins/" + pluginID + "-data/history.sqlite3"
 
+var pluginVersion = "0.1.0"
+
 //go:embed dashboard.html
 var dashboard []byte
 
@@ -115,7 +117,7 @@ func answer(status int, data any) httpResponse {
 func dispatch(method string, raw []byte) (any, error) {
 	switch method {
 	case "plugin.register", "plugin.reconfigure":
-		return map[string]any{"schema_version": 6, "metadata": map[string]string{"Name": pluginID, "Version": "0.1.0", "Author": "onewesong", "GitHubRepository": "https://github.com/onewesong/cpa-quota-history"}, "capabilities": map[string]bool{"management_api": true}}, nil
+		return map[string]any{"schema_version": 6, "metadata": map[string]string{"Name": pluginID, "Version": pluginVersion, "Author": "onewesong", "GitHubRepository": "https://github.com/onewesong/cpa-quota-history"}, "capabilities": map[string]bool{"management_api": true}}, nil
 	case "plugin.quiesce", "plugin.shutdown":
 		halt()
 		return nil, nil
