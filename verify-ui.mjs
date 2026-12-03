@@ -24,21 +24,33 @@ function savedAuth(overrides={}){
 }
 async function setup(stored=new Map(),interval=300){
  const nodes=new Map(),listeners=new Map(),requests=[];
+ let refreshPending=false, completedRuns=0;
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)},createElement:()=>new Element()};
  document.getElementById('days').value='7';
  const sandbox={
   document,window:{location:{host,origin},devicePixelRatio:1,addEventListener(name,handle){listeners.set(name,handle)}},
-  localStorage:{getItem:key=>stored.get(key)??null},setInterval(){},URL,URLSearchParams,TextEncoder,TextDecoder,atob,
+  localStorage:{getItem:key=>stored.get(key)??null},setInterval(){},setTimeout(fn){fn()},URL,URLSearchParams,TextEncoder,TextDecoder,atob,
   fetch:async(url,opts)=>{
    assert.equal(opts.mode,'same-origin');
    assert.equal(opts.redirect,'error');
-   requests.push([url,opts.headers.Authorization]);
+   requests.push([url,opts.headers.Authorization,opts.method]);
    if(opts.headers.Authorization!=='Bearer fixture-key')return {status:401};
-   const accounts=[
-    {id:'fixture',provider:'codex',auth_index:'auth-A',label:'Codex A',checked:now,success:now,current:[point]},
-    {id:'claude',provider:'claude',auth_index:'auth-B',label:'Claude B',checked:now,success:now,current:[claudePoint]}
-   ];
-   return {ok:true,json:async()=>url.endsWith('/status')?{accounts,interval}:url.includes('id=claude')?[claudePoint]:[point]};
+   if(url.endsWith('/refresh')){
+    assert.equal(opts.method,'POST');
+    refreshPending=true;
+    return {ok:true,json:async()=>({target_run:completedRuns+1})};
+   }
+   assert.equal(opts.method,'GET');
+   if(url.endsWith('/status')){
+    const completed=completedRuns;
+    if(refreshPending){completedRuns++;refreshPending=false;}
+    const accounts=[
+     {id:'fixture',provider:'codex',auth_index:'auth-A',label:'Codex A',checked:now+completed,success:now+completed,current:[point]},
+     {id:'claude',provider:'claude',auth_index:'auth-B',label:'Claude B',checked:now+completed,success:now+completed,current:[claudePoint]}
+    ];
+    return {ok:true,json:async()=>({accounts,interval,completed_runs:completed})};
+   }
+   return {ok:true,json:async()=>url.includes('id=claude')?[claudePoint]:[point]};
   }
  };
  vm.createContext(sandbox);
@@ -50,7 +62,7 @@ const {document,sandbox,requests,listeners}=await setup(storage);
 assert.match(html,/<div class="time-filters">\s*<label for="days">时间范围<\/label><select id="days">[^\n]+<\/select>\s*<div class="refresh-control">\s*<button[^>]+id="refresh"[^>]+aria-describedby="refresh-tooltip"/);
 assert.equal(document.getElementById('filters').hidden,false);
 assert.equal(document.getElementById('connection').hidden,true);
-assert.equal(document.getElementById('refresh-tooltip').textContent,'后台每 5 分钟采集一次');
+assert.equal(document.getElementById('refresh-tooltip').textContent,'立即采集 · 后台每 5 分钟采集一次');
 assert.equal(document.getElementById('content').hidden,false);
 assert.equal(document.getElementById('credentials').hidden,true);
 assert.equal(document.getElementById('key').value,'');
@@ -59,9 +71,17 @@ assert.ok(document.getElementById('pointlist').children[0].textContent.includes(
 assert.ok(drawn>0);
 assert.ok(requests[1][0].endsWith('/history?id=fixture&days=7'));
 const beforeRefresh=requests.length;
-await document.getElementById('refresh').onclick();
-assert.ok(requests[beforeRefresh][0].endsWith('/status'));
-assert.ok(requests[beforeRefresh+1][0].endsWith('/history?id=fixture&days=7'));
+const refresh=document.getElementById('refresh');
+const updatedBefore=document.getElementById('updated').textContent;
+const collecting=refresh.onclick();
+assert.equal(refresh.disabled,true);
+await refresh.onclick();
+await collecting;
+assert.equal(refresh.disabled,false);
+assert.deepEqual(requests.slice(beforeRefresh).map(([url,,method])=>[url.split('/').at(-1),method]),[
+ ['refresh','POST'],['status','GET'],['status','GET'],['history?id=fixture&days=7','GET']
+]);
+assert.notEqual(document.getElementById('updated').textContent,updatedBefore);
 assert.deepEqual(document.getElementById('provider').children.map(o=>o.textContent),['Codex','Claude']);
 document.getElementById('provider').value='claude';
 await document.getElementById('provider').onchange();
@@ -91,5 +111,5 @@ await expired.document.getElementById('connect').onclick();
 assert.equal(expired.document.getElementById('key').value,'');
 assert.equal(expired.document.getElementById('credentials').hidden,true);
 assert.equal(expired.document.getElementById('content').hidden,false);
-assert.equal(expired.document.getElementById('refresh-tooltip').textContent,'后台每 5 分钟 30 秒采集一次');
+assert.equal(expired.document.getElementById('refresh-tooltip').textContent,'立即采集 · 后台每 5 分钟 30 秒采集一次');
 console.log('PASS: refresh layout and tooltip, remembered login, logout, same-origin checks, manual fallback, and provider filtering.');

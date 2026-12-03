@@ -76,11 +76,10 @@ func start() {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				child, finish := context.WithTimeout(ctx, 2*time.Minute)
-				c.cycle(child)
-				finish()
-				timer.Reset(c.interval)
+			case <-c.wake:
 			}
+			c.collect(ctx)
+			timer.Reset(c.interval)
 		}
 	}()
 }
@@ -124,7 +123,11 @@ func dispatch(method string, raw []byte) (any, error) {
 	case "management.register":
 		start()
 		return map[string]any{
-			"routes":    []map[string]string{{"Method": "GET", "Path": route + "/status"}, {"Method": "GET", "Path": route + "/history"}},
+			"routes": []map[string]string{
+				{"Method": "GET", "Path": route + "/status"},
+				{"Method": "GET", "Path": route + "/history"},
+				{"Method": "POST", "Path": route + "/refresh"},
+			},
 			"resources": []map[string]string{{"Path": "/dashboard", "Menu": "CPA 额度历史", "Description": "查看 Codex 和 Claude 账号的额度快照和历史走势"}},
 		}, nil
 	case "management.handle":
@@ -135,19 +138,26 @@ func dispatch(method string, raw []byte) (any, error) {
 		if e := json.Unmarshal(raw, &req); e != nil {
 			return nil, errors.New("无效的管理请求")
 		}
-		if req.Method != "GET" {
+		expectedMethod := "GET"
+		if req.Path == route+"/refresh" {
+			expectedMethod = "POST"
+		}
+		if req.Method != expectedMethod {
 			return answer(405, map[string]string{"error": "method not allowed"}), nil
 		}
 		switch req.Path {
 		case pageRoute:
 			// The resource route is public. Only static HTML is ever returned here.
 			return response(200, "text/html; charset=utf-8", dashboard), nil
-		case route + "/status", route + "/history":
+		case route + "/status", route + "/history", route + "/refresh":
 			service.RLock()
 			defer service.RUnlock()
 			c := service.c
 			if c == nil {
 				return answer(503, map[string]string{"error": service.setupError}), nil
+			}
+			if req.Path == route+"/refresh" {
+				return answer(202, map[string]uint64{"target_run": c.requestCollection()}), nil
 			}
 			if req.Path == route+"/status" {
 				s, e := c.snapshot()

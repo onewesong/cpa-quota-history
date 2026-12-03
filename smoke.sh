@@ -50,17 +50,27 @@ for _ in $(seq 1 60); do
 done
 if [[ $ok != true ]]; then cat "$d/server.log"; exit 1; fi
 [[ $(curl -sS -o unauthorized -w '%{http_code}' "$api/status") == 401 ]]
+[[ $(curl -sS -X POST -o unauthorized -w '%{http_code}' "$api/refresh") == 401 ]]
 [[ $(curl -sS -o /dev/null -w '%{http_code}' "$CPA_QUOTA_LOCAL_URL/v0/resource/plugins/cpa-quota-history/history") == 404 ]]
 [[ $(curl -sS -o /dev/null -H "$header" -w '%{http_code}' "$api/history?id=invalid&days=7") == 400 ]]
 curl -sSf -H "$header" "$api/status" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["accounts"]==[] and d["interval"]==300'
-sleep 4
-curl -sSf -H "$header" "$api/status" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["accounts"]==[] and not d.get("error")'
+[[ $(curl -sS -X POST -H "$header" -o refresh.json -w '%{http_code}' "$api/refresh") == 202 ]]
+target=$(python3 -c 'import json; print(json.load(open("refresh.json"))["target_run"])')
+ok=false
+for _ in $(seq 1 40); do
+  if curl -sSf -H "$header" "$api/status" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["completed_runs"]>=int(sys.argv[1]) and d["accounts"]==[] and not d.get("error")' "$target" 2>/dev/null; then
+    ok=true
+    break
+  fi
+  sleep .1
+done
+if [[ $ok != true ]]; then cat "$d/server.log"; exit 1; fi
 python3 - <<'PY'
 import json,sqlite3,time
 db=sqlite3.connect("history.sqlite3")
 aid="abcdef012345abcdef012345"; now=int(time.time())
 p=dict(key="weekly",label="常规额度 · 7 天",used=42,reset=now+5000,seconds=604800,at=now,allowed=True,reached=False)
-a=dict(id=aid,auth_index="test-credential",label="Codex · abcdef01",plan="pro",checked=now,success=now,issue="",current=[p])
+a=dict(id=aid,auth_index="test-credential",provider="codex",label="Codex · abcdef01",plan="pro",checked=now,success=now,issue="",current=[p])
 with db:
  db.execute("insert into accounts values(?,?)",(aid,json.dumps(a)))
  db.execute("insert into points values(?,?,?,?)",(aid,"weekly",now,json.dumps(p)))
@@ -69,4 +79,4 @@ curl -sSf -H "$header" "$api/history?id=abcdef012345abcdef012345&days=7" | pytho
 if [[ -n "${CPA_QUOTA_SMOKE_BROWSER:-}" ]]; then
  node "$CPA_QUOTA_SMOKE_BROWSER" "$resource" "$CPA_QUOTA_MANAGEMENT_KEY"
 fi
-echo "PASS: native CPA loader, anonymous static shell, 401 for data, credential-scoped history and bounds."
+echo "PASS: native CPA loader, protected data and refresh, immediate collection, credential-scoped history and bounds."

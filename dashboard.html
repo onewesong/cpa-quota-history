@@ -11,6 +11,7 @@ button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);b
 .refresh-control{position:relative;display:inline-flex}
 .refresh-button{display:grid;place-items:center;width:40px;height:40px;padding:0;font-size:22px;line-height:1;color:var(--accent)}
 .refresh-button:hover{background:#293743}
+.refresh-button:disabled{opacity:.55;cursor:wait}
 .refresh-tooltip{position:absolute;z-index:1;right:0;bottom:calc(100% + 6px);padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-size:13px;white-space:nowrap;visibility:hidden;pointer-events:none}
 .refresh-button:hover + .refresh-tooltip,.refresh-button:focus-visible + .refresh-tooltip{visibility:visible}
 </style>
@@ -24,7 +25,7 @@ button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);b
  <div class="time-filters">
   <label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select>
   <div class="refresh-control">
-   <button class="refresh-button" id="refresh" type="button" aria-label="刷新视图" aria-describedby="refresh-tooltip"><span aria-hidden="true">↻</span></button>
+   <button class="refresh-button" id="refresh" type="button" aria-label="立即采集" aria-describedby="refresh-tooltip"><span aria-hidden="true">↻</span></button>
    <span id="refresh-tooltip" class="refresh-tooltip" role="tooltip"></span>
   </div>
  </div>
@@ -89,20 +90,20 @@ function showRequestError(error){
  }
  showStatus(error.message);
 }
-async function api(path){
- const res=await fetch(endpoint+path,{headers:{Authorization:'Bearer '+auth},mode:'same-origin',cache:'no-store',redirect:'error'});
+async function api(path,method='GET'){
+ const res=await fetch(endpoint+path,{method,headers:{Authorization:'Bearer '+auth},mode:'same-origin',cache:'no-store',redirect:'error'});
  if(res.status===401||res.status===403)throw new ManagementAuthError('管理密钥无效，或 CPA 不允许从此地址访问管理接口。');
  if(!res.ok){const x=await res.json().catch(()=>({}));throw new Error(x.error||'管理接口 HTTP '+res.status);}
  return res.json();
 }
-async function reload(){
+async function reload(snapshot){
  let my=++serial;
  try{
-  const s=await api('/status');if(my!==serial)return;
+  const s=snapshot??await api('/status');if(my!==serial)return;
   active=true;accounts=s.accounts||[];
   $('credentials').hidden=true;$('filters').hidden=false;
   const minutes=Math.floor(s.interval/60),seconds=s.interval%60;
-  $('refresh-tooltip').textContent='后台每 '+minutes+' 分钟'+(seconds?' '+seconds+' 秒':'')+'采集一次';
+  $('refresh-tooltip').textContent='立即采集 · 后台每 '+minutes+' 分钟'+(seconds?' '+seconds+' 秒':'')+'采集一次';
   showStatus(s.error||(s.running?'正在采集。':accounts.length?'':'暂无样本，等待首次采集。'));
   const previous=$('provider').value;
   const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>a.provider===p));
@@ -113,6 +114,24 @@ async function reload(){
   if(!accounts.length)return;
   await select(my);
  }catch(e){if(my===serial){active=false;$('content').hidden=true;showRequestError(e);}}
+}
+async function collectNow(){
+ const button=$('refresh'), key=auth;
+ if(!key||button.disabled)return;
+ button.disabled=true;
+ showStatus('正在采集最新额度…');
+ try{
+  const {target_run}=await api('/refresh','POST');
+  const deadline=Date.now()+130000;
+  while(auth===key){
+   const status=await api('/status');
+   if(auth!==key)return;
+   if(status.completed_runs>=target_run){await reload(status);return;}
+   if(Date.now()>=deadline)throw new Error('等待采集结果超时，请稍后查看。');
+   await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+ }catch(error){if(auth===key)showRequestError(error);}
+ finally{button.disabled=false;}
 }
 function showAccounts(){
  const previous=$('cred').value;
@@ -160,13 +179,13 @@ $('connect').onclick=()=>{
  if(auth)return reload();
  showStatus('请先输入管理密钥。');
 };
-$('refresh').onclick=()=>reload();
+$('refresh').onclick=collectNow;
 $('key').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click()});
 $('provider').onchange=()=>{showAccounts();return select()};
 $('cred').onchange=()=>select();$('days').onchange=()=>select();
 window.addEventListener('resize',draw);
 window.addEventListener('storage',e=>{if(e.key===null||e.key===authStorageKey||e.key==='isLoggedIn')return syncRememberedLogin()});
-setInterval(()=>{if(active&&!document.hidden)reload()},60000);
+setInterval(()=>{if(active&&!document.hidden&&!$('refresh').disabled)reload()},60000);
 syncRememberedLogin();
 </script>
 </html>

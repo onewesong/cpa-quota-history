@@ -111,6 +111,8 @@ docker compose up -d
 | `CPA_QUOTA_HISTORY_DB` | `plugins/cpa-quota-history-data/history.sqlite3` | 历史库路径。相对路径从 CPA 工作目录解析。Docker 部署时，把数据库所在目录挂载到持久卷。 |
 | `CPA_QUOTA_INTERVAL_SECONDS` | `300` | 采集间隔，支持 300–86400 秒。 |
 
+在看板点击「立即采集」可提前查询所有支持的账号。若已有采集在运行，看板会等待该轮结果。下一轮定时采集从本轮结束后开始计时。
+
 ## 数据与权限
 
 - 插件通过本机 CPA 管理 API 读取 Codex 与 Claude 的 OAuth 凭证列表，由 CPA 使用选定凭证请求上游额度接口。看板读取账号和历史数据需要 CPA 管理鉴权。

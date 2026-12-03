@@ -124,10 +124,11 @@ type account struct {
 	Current  []point `json:"current"`
 }
 type snapshot struct {
-	Accounts []account `json:"accounts"`
-	Error    string    `json:"error,omitempty"`
-	Running  bool      `json:"running"`
-	Interval int       `json:"interval"`
+	CompletedRuns uint64    `json:"completed_runs"`
+	Accounts      []account `json:"accounts"`
+	Error         string    `json:"error,omitempty"`
+	Running       bool      `json:"running"`
+	Interval      int       `json:"interval"`
 }
 
 func quotaPoints(u rawUsage, at int64) []point {
@@ -179,6 +180,8 @@ type collector struct {
 	mu        sync.RWMutex
 	errorText string
 	running   bool
+	completed uint64
+	wake      chan struct{}
 	blocked   bool
 }
 
@@ -216,7 +219,7 @@ func newCollector(base, key, path string, interval time.Duration) (*collector, e
 		db.Close()
 		return nil, errors.New("无法初始化历史表")
 	}
-	return &collector{base: strings.TrimSuffix(base, "/"), key: key, db: db, interval: interval, client: &http.Client{
+	return &collector{base: strings.TrimSuffix(base, "/"), key: key, db: db, interval: interval, wake: make(chan struct{}, 1), client: &http.Client{
 		Timeout:       12 * time.Second,
 		Transport:     &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, MaxIdleConnsPerHost: 4},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -385,9 +388,40 @@ func (c *collector) save(a account, pts []point) error {
 	return tx.Commit()
 }
 
-func (c *collector) state(running bool, e string) {
+func (c *collector) requestCollection() uint64 {
 	c.mu.Lock()
-	c.running = running
+	defer c.mu.Unlock()
+	if !c.running {
+		select {
+		case c.wake <- struct{}{}:
+		default:
+		}
+	}
+	return c.completed + 1
+}
+
+func (c *collector) collect(ctx context.Context) {
+	c.mu.Lock()
+	c.running = true
+	// A manual request and the timer can become ready together.
+	select {
+	case <-c.wake:
+	default:
+	}
+	c.mu.Unlock()
+
+	child, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	c.cycle(child)
+	cancel()
+
+	c.mu.Lock()
+	c.completed++
+	c.running = false
+	c.mu.Unlock()
+}
+
+func (c *collector) setError(e string) {
+	c.mu.Lock()
 	c.errorText = e
 	c.mu.Unlock()
 }
@@ -395,10 +429,9 @@ func (c *collector) cycle(ctx context.Context) {
 	if c.blocked {
 		return
 	}
-	c.state(true, "")
-	defer func() { c.mu.Lock(); c.running = false; c.mu.Unlock() }()
+	c.setError("")
 	if c.key == "" {
-		c.state(false, "未设置采集管理密钥。请按 README 配置环境变量。")
+		c.setError("未设置采集管理密钥。请按 README 配置环境变量。")
 		return
 	}
 	files, e := c.list(ctx)
@@ -406,7 +439,7 @@ func (c *collector) cycle(ctx context.Context) {
 		if errors.Is(e, errManagementAuth) {
 			c.blocked = true
 		}
-		c.state(false, e.Error())
+		c.setError(e.Error())
 		return
 	}
 	now := time.Now().Unix()
@@ -420,7 +453,7 @@ func (c *collector) cycle(ctx context.Context) {
 				a.Issue = "凭证已不在当前实例"
 				a.Checked = now
 				if e = c.save(a, nil); e != nil {
-					c.state(true, "历史数据库写入失败")
+					c.setError("历史数据库写入失败")
 				}
 			}
 		}
@@ -447,7 +480,7 @@ func (c *collector) cycle(ctx context.Context) {
 					}
 				}
 				if e := c.save(a, pts); e != nil {
-					c.state(true, "历史数据库写入失败")
+					c.setError("历史数据库写入失败")
 				}
 			}
 		})
@@ -464,15 +497,15 @@ send:
 	wg.Wait()
 	_, e = c.db.Exec("DELETE FROM points WHERE at < ?", now-int64(retention.Seconds()))
 	if e != nil {
-		c.state(false, "历史保留清理失败")
+		c.setError("历史保留清理失败")
 	}
 	if ctx.Err() != nil {
-		c.state(false, "采集超时或已停止，部分账号可能未刷新")
+		c.setError("采集超时或已停止，部分账号可能未刷新")
 	}
 }
 func (c *collector) snapshot() (snapshot, error) {
 	c.mu.RLock()
-	s := snapshot{Accounts: []account{}, Error: c.errorText, Running: c.running, Interval: int(c.interval.Seconds())}
+	s := snapshot{Accounts: []account{}, Error: c.errorText, Running: c.running, Interval: int(c.interval.Seconds()), CompletedRuns: c.completed}
 	c.mu.RUnlock()
 	rs, e := c.db.Query("SELECT info FROM accounts ORDER BY id")
 	if e != nil {

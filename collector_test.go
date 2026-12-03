@@ -137,6 +137,80 @@ func TestPersistChangesAndStableHistory(t *testing.T) {
 		t.Fatalf("%+v %v", p, e)
 	}
 }
+func TestManualRefreshTriggersOneCollection(t *testing.T) {
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v8/management/credentials" {
+			t.Errorf("unexpected collection route: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+			w.Write([]byte(`{"files":[]}`))
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(host.Close)
+	t.Setenv("CPA_QUOTA_LOCAL_URL", host.URL)
+	t.Setenv("CPA_QUOTA_MANAGEMENT_KEY", "synthetic-only")
+	t.Setenv("CPA_QUOTA_HISTORY_DB", filepath.Join(t.TempDir(), "history.sqlite3"))
+	start()
+	t.Cleanup(halt)
+
+	refresh := func(method string) httpResponse {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"Method": method, "Path": route + "/refresh"})
+		result, err := dispatch("management.handle", b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(httpResponse)
+	}
+	assertAccepted := func(r httpResponse) {
+		t.Helper()
+		var body struct {
+			TargetRun uint64 `json:"target_run"`
+		}
+		if err := json.Unmarshal(r.Body, &body); err != nil || r.StatusCode != http.StatusAccepted || body.TargetRun != 1 {
+			t.Fatalf("refresh response: %d %s", r.StatusCode, r.Body)
+		}
+	}
+	if r := refresh("GET"); r.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET refresh returned %d", r.StatusCode)
+	}
+	assertAccepted(refresh("POST"))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("refresh did not wake the background collector")
+	}
+	assertAccepted(refresh("POST"))
+	close(release)
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		s, err := service.c.snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.CompletedRuns == 1 && !s.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("collection did not finish: %+v", s)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-started:
+		t.Fatal("concurrent refresh started another collection")
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
 func TestManagementResourceSeparation(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"Method": "GET", "Path": pageRoute})
 	r, e := dispatch("management.handle", b)
