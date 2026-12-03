@@ -45,7 +45,7 @@ CPA Home、Alpine（musl）、macOS 和 ARM64 尚未验证。
 
 1. 在运行 CPA 的进程或容器中，将 `CPA_QUOTA_MANAGEMENT_KEY` 设为现有 CPA 管理密钥的原文。若该进程已设置 `MANAGEMENT_PASSWORD`，插件会在前者为空时复用它。请通过服务的环境变量或密钥配置注入，保持本地管理访问即可。
 2. 重启 CPA。在同一 CPA 实例的管理中心打开 **CPA 额度历史**，也可直接访问 `/v0/resource/plugins/cpa-quota-history/dashboard`。
-3. 按页面提示输入 CPA 管理密钥，选择提供商与账号查看数据。后台采集会在关闭页面后继续运行。
+3. 从同源 CPA 管理中心打开看板时，如果登录时勾选了「记住密码」，看板会自动连接。也可以手动输入管理密钥，手动输入的密钥只在当前页面内存中使用。后台采集会在关闭页面后继续运行。
 
 ### 从早期 Codex 专版升级
 

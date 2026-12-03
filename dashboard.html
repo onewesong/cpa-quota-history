@@ -10,7 +10,7 @@ button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);b
 </style>
 <main>
 <h1>CPA 额度历史</h1><p class="muted">查看 Codex 和 Claude 账号的剩余额度、重置时间和历史趋势。</p>
-<section class="panel"><div class="tools"><label for="key">CPA 管理密钥</label><input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"><button class="primary" id="connect">连接 / 更新视图</button></div><p id="message" class="muted" role="status">填入 CPA 管理密钥后再读取数据。看板不会保存这个密钥。</p></section>
+<section class="panel"><div class="tools"><div id="credentials"><label for="key">CPA 管理密钥</label> <input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"></div><button class="primary" id="connect">连接</button></div><p id="message" class="muted" role="status">如未在同源管理中心勾选「记住密码」，可在此输入管理密钥。</p></section>
 <section id="content" hidden>
 <div class="tools"><label for="provider">提供商</label><select id="provider"></select><label for="cred">账号</label><select id="cred"></select><label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div>
 <p id="updated" class="muted"></p><div id="tiles" class="tiles"></div>
@@ -26,11 +26,51 @@ const providerOf=a=>a.provider||'codex';
 const colors=['#79e8bb','#96a8ff','#ffb07c','#f37fac','#f3d269','#6cd4ed'];
 const displayTime=n=>n?new Date(n*1000).toLocaleString():'—';
 const remaining=p=>(100-Number(p.used)).toLocaleString(undefined,{maximumFractionDigits:2});
-let auth='',accounts=[],points=[],serial=0,active=false;
+const authStorageKey='cli-proxy-auth';
+let auth='',remembered=false,accounts=[],points=[],serial=0,active=false;
 function el(tag,text,cls){const a=document.createElement(tag);if(text!==undefined)a.textContent=text;if(cls)a.className=cls;return a}
+function savedManagementKey(){
+ try{
+  // Only reuse credentials explicitly remembered by CPAMC.
+  if(localStorage.getItem('isLoggedIn')!=='true')return '';
+  const saved=localStorage.getItem(authStorageKey),prefix='enc::v2::';
+  if(!saved?.startsWith(prefix))return '';
+  const mask=new TextEncoder().encode('cli-proxy-api-webui::secure-storage|'+window.location.host);
+  const bytes=Uint8Array.from(atob(saved.slice(prefix.length)),(char,i)=>char.charCodeAt(0)^mask[i%mask.length]);
+  const {state}=JSON.parse(new TextDecoder().decode(bytes));
+  if(state?.rememberPassword!==true||typeof state.managementKey!=='string'||typeof state.apiBase!=='string')return '';
+  const base=new URL(state.apiBase);
+  if(base.origin!==window.location.origin||base.pathname!=='/'||base.search||base.hash||base.username||base.password)return '';
+  return state.managementKey.trim();
+ }catch{return ''}
+}
+class ManagementAuthError extends Error {}
+function showConnectionForm(message){
+ ++serial;auth='';remembered=false;active=false;accounts=[];points=[];
+ $('content').hidden=true;$('credentials').hidden=false;
+ $('connect').textContent='连接';$('message').textContent=message;
+}
+function syncRememberedLogin(){
+ if(auth&&!remembered)return;
+ const saved=savedManagementKey();
+ if(!saved){
+  if(remembered)showConnectionForm('管理中心已退出登录，请重新登录或输入管理密钥。');
+  return;
+ }
+ if(saved===auth)return;
+ auth=saved;remembered=true;
+ return reload();
+}
+function showRequestError(error){
+ if(error instanceof ManagementAuthError){
+  showConnectionForm(remembered?'已保存的管理登录不可用，请重新登录或输入管理密钥。':error.message);
+  return;
+ }
+ $('message').textContent=error.message;
+}
 async function api(path){
- const res=await fetch(endpoint+path,{headers:{Authorization:'Bearer '+auth},cache:'no-store',redirect:'error'});
- if(res.status===401||res.status===403)throw new Error('管理密钥无效，或 CPA 不允许从此地址访问管理接口。');
+ const res=await fetch(endpoint+path,{headers:{Authorization:'Bearer '+auth},mode:'same-origin',cache:'no-store',redirect:'error'});
+ if(res.status===401||res.status===403)throw new ManagementAuthError('管理密钥无效，或 CPA 不允许从此地址访问管理接口。');
  if(!res.ok){const x=await res.json().catch(()=>({}));throw new Error(x.error||'管理接口 HTTP '+res.status);}
  return res.json();
 }
@@ -39,6 +79,7 @@ async function reload(){
  try{
   const s=await api('/status');if(my!==serial)return;
   active=true;accounts=s.accounts||[];
+  $('credentials').hidden=true;$('connect').textContent='刷新视图';
   $('message').textContent=s.error||(s.running?'正在采集。':'已读取。后台采集间隔 '+Math.round(s.interval/60)+' 分钟。');
   const previous=$('provider').value;
   const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>providerOf(a)===p));
@@ -48,7 +89,7 @@ async function reload(){
   $('content').hidden=accounts.length===0;
   if(!accounts.length){$('message').textContent+=(s.error?'':' 暂无样本，等待首次采集。');return;}
   await select(my);
- }catch(e){if(my===serial){active=false;$('message').textContent=e.message;$('content').hidden=true;}}
+ }catch(e){if(my===serial){active=false;$('content').hidden=true;showRequestError(e);}}
 }
 function showAccounts(){
  const previous=$('cred').value;
@@ -63,7 +104,7 @@ async function select(my=++serial){
  $('tiles').replaceChildren(...(a.current||[]).map(p=>{const t=el('div',undefined,'tile');t.append(el('span',p.label),el('strong',remaining(p)+'%'),el('small','重置 '+displayTime(p.reset)));return t}));
  points=[];draw();
  try{const rows=await api('/history?'+new URLSearchParams({id:a.id,days:$('days').value}));if(my===serial){points=rows;draw();}}
- catch(e){if(my===serial)$('message').textContent=e.message}
+ catch(e){if(my===serial)showRequestError(e)}
 }
 function draw(){
  const cv=$('chart'), w=cv.clientWidth, h=cv.clientHeight, d=window.devicePixelRatio||1;
@@ -90,11 +131,18 @@ function draw(){
   }
  }
 }
-$('connect').onclick=()=>{const entered=$('key').value.trim();$('key').value='';if(entered)auth=entered;if(auth)reload();else $('message').textContent='请先输入管理密钥。'};
+$('connect').onclick=()=>{
+ const entered=$('key').value.trim();$('key').value='';
+ if(entered){auth=entered;remembered=false}
+ if(auth)return reload();
+ $('message').textContent='请先输入管理密钥。';
+};
 $('key').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click()});
 $('provider').onchange=()=>{showAccounts();return select()};
 $('cred').onchange=()=>select();$('days').onchange=()=>select();
 window.addEventListener('resize',draw);
+window.addEventListener('storage',e=>{if(e.key===null||e.key===authStorageKey||e.key==='isLoggedIn')return syncRememberedLogin()});
 setInterval(()=>{if(active&&!document.hidden)reload()},60000);
+syncRememberedLogin();
 </script>
 </html>
