@@ -18,7 +18,7 @@
 
 Claude 支持上游返回的百分比额度窗口，包括常规 5 小时、周额度以及 Opus、Sonnet 等独立额度。按金额计费的额外用量不进入百分比趋势图。
 
-CPA Home、Alpine（musl）、macOS 和 ARM64 尚未验证。
+商店首发提供 Linux amd64 安装包。Apple Silicon 上运行 Docker 时，可以运行 Linux amd64 容器来加载该安装包。
 
 ## 安装与启用
 
@@ -46,6 +46,60 @@ CPA Home、Alpine（musl）、macOS 和 ARM64 尚未验证。
 1. 在运行 CPA 的进程或容器中，将 `CPA_QUOTA_MANAGEMENT_KEY` 设为现有 CPA 管理密钥的原文。若该进程已设置 `MANAGEMENT_PASSWORD`，插件会在前者为空时复用它。请通过服务的环境变量或密钥配置注入，保持本地管理访问即可。
 2. 重启 CPA。在同一 CPA 实例的管理中心打开 **CPA 额度历史**，也可直接访问 `/v0/resource/plugins/cpa-quota-history/dashboard`。
 3. 从同源 CPA 管理中心打开看板时，如果登录时勾选了「记住密码」，看板会自动连接。也可以手动输入管理密钥，手动输入的密钥只在当前页面内存中使用。后台采集会在关闭页面后继续运行。
+
+### Docker Compose
+
+在一个新的部署目录放置 `compose.yaml`、`config.yaml` 和 `.env`。以下示例把容器的 8317 端口映射到宿主机的 8318，可与本机运行的 CPA 并行使用。
+
+`compose.yaml`
+
+```yaml
+services:
+  cpa:
+    image: eceasy/cli-proxy-api:v8.1.11
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:8318:8317"
+    environment:
+      MANAGEMENT_PASSWORD: ${CPA_MANAGEMENT_PASSWORD:?Set CPA_MANAGEMENT_PASSWORD first}
+      CPA_QUOTA_LOCAL_URL: http://127.0.0.1:8317
+      CPA_QUOTA_HISTORY_DB: /CLIProxyAPI/plugins/cpa-quota-history-data/history.sqlite3
+    volumes:
+      - ./config.yaml:/CLIProxyAPI/config.yaml
+      - ./auths:/root/.cli-proxy-api
+      - ./plugins:/CLIProxyAPI/plugins
+    restart: unless-stopped
+```
+
+`config.yaml`
+
+```yaml
+config-version: 8
+server:
+  host: 0.0.0.0
+  port: 8317
+oauth:
+  auth-dir: /root/.cli-proxy-api
+plugins:
+  enabled: true
+  dir: /CLIProxyAPI/plugins
+  configs:
+    cpa-quota-history:
+      enabled: true
+```
+
+生成管理密钥，把已校验的安装包解压到 `plugins`，然后启动容器。
+
+```bash
+mkdir -p auths plugins
+(umask 077; printf 'CPA_MANAGEMENT_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
+unzip cpa-quota-history_0.1.0_linux_amd64.zip -d plugins
+docker compose up -d
+```
+
+用 `.env` 中的管理密钥登录 [管理中心](http://127.0.0.1:8318/management.html)，然后打开 **CPA 额度历史**。`MANAGEMENT_PASSWORD` 同时用于插件后台采集，采集始终访问容器自己的 `127.0.0.1:8317`。账号凭证保存在宿主机的 `auths/`，额度数据库保存在 `plugins/cpa-quota-history-data/history.sqlite3`。
+
+如果临时新建 OAuth 凭证，请按 [CPA 官方 Docker Compose 文档](https://help.router-for.me/docker/docker-compose) 映射需要的回调端口。已运行 CPA 容器的用户可以在现有配置中启用插件、挂载安装包和历史库目录，并将 `CPA_QUOTA_MANAGEMENT_KEY` 设为该实例现有的管理密钥。
 
 ### 从早期 Codex 专版升级
 
