@@ -1,5 +1,7 @@
 # CPA 额度历史
 
+简体中文 · [English](README.en.md)
+
 在 CLIProxyAPI（CPA）管理中心查看多个 Codex 和 Claude 账号的剩余额度、重置时间和历史趋势。插件在后台采集上游订阅额度，并将历史保存在本地 SQLite。
 
 ## 可以看什么
