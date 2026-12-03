@@ -7,12 +7,30 @@
 *{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;margin:0}main{max-width:1080px;margin:auto;padding:48px 24px}
 .kicker{font:12px ui-monospace,monospace;letter-spacing:.16em;color:var(--accent)}h1{font-size:clamp(2rem,6vw,3.4rem);margin:.2em 0}.muted,small{color:var(--muted)}.panel,.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:15px 0}.tools,.tiles{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.tile{flex:1 1 190px;margin:0}.tile strong{display:block;font-size:2rem;margin:8px 0}.tile small{display:block}
 button,input,select{font:inherit;color:var(--ink);border:1px solid var(--line);background:#202b33;border-radius:8px;padding:9px 12px}button{cursor:pointer}button.primary{color:#0d201b;background:var(--accent);font-weight:700}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#key{max-width:100%}#legend span{display:inline-block;margin:4px 16px 8px 0}#chart{width:100%;height:320px;display:block}.warning{color:#ffd39b}label{color:var(--muted)}.point-list{padding-left:20px}summary{cursor:pointer}.panel h2{font-size:18px;margin:0 0 12px}
+.time-filters{display:inline-flex;align-items:center;gap:8px}
+.refresh-control{position:relative;display:inline-flex}
+.refresh-button{display:grid;place-items:center;width:40px;height:40px;padding:0;font-size:22px;line-height:1;color:var(--accent)}
+.refresh-button:hover{background:#293743}
+.refresh-tooltip{position:absolute;z-index:1;right:0;bottom:calc(100% + 6px);padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-size:13px;white-space:nowrap;visibility:hidden;pointer-events:none}
+.refresh-button:hover + .refresh-tooltip,.refresh-button:focus-visible + .refresh-tooltip{visibility:visible}
 </style>
 <main>
 <h1>CPA 额度历史</h1><p class="muted">查看 Codex 和 Claude 账号的剩余额度、重置时间和历史趋势。</p>
-<section class="panel"><div class="tools"><div id="credentials"><label for="key">CPA 管理密钥</label> <input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"></div><button class="primary" id="connect">连接</button></div><p id="message" class="muted" role="status">如未在同源管理中心勾选「记住密码」，可在此输入管理密钥。</p></section>
+<section id="connection" class="panel"><div id="credentials"><label for="key">CPA 管理密钥</label> <input id="key" type="password" autocomplete="off" placeholder="只在当前页面内使用"> <button class="primary" id="connect">连接</button></div><p id="message" class="muted" role="status">如未在同源管理中心勾选「记住密码」，可在此输入管理密钥。</p></section>
+<div id="filters" hidden>
+<div class="tools">
+ <label for="provider">提供商</label><select id="provider"></select>
+ <label for="cred">账号</label><select id="cred"></select>
+ <div class="time-filters">
+  <label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select>
+  <div class="refresh-control">
+   <button class="refresh-button" id="refresh" type="button" aria-label="刷新视图" aria-describedby="refresh-tooltip"><span aria-hidden="true">↻</span></button>
+   <span id="refresh-tooltip" class="refresh-tooltip" role="tooltip"></span>
+  </div>
+ </div>
+</div>
+</div>
 <section id="content" hidden>
-<div class="tools"><label for="provider">提供商</label><select id="provider"></select><label for="cred">账号</label><select id="cred"></select><label for="days">时间范围</label><select id="days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div>
 <p id="updated" class="muted"></p><div id="tiles" class="tiles"></div>
 <section class="panel"><h2>额度剩余趋势</h2><div id="legend"></div><canvas id="chart" role="img" aria-label="额度剩余趋势图"></canvas><p class="muted">每次额度变化保留一个点；虚线表示间隔内没有观测到变化，不是逐时实测。采集失败不记作 0%。</p>
 <details><summary>最近 20 个观测点</summary><ol id="pointlist" class="point-list"></ol></details></section>
@@ -45,10 +63,14 @@ function savedManagementKey(){
  }catch{return ''}
 }
 class ManagementAuthError extends Error {}
+function showStatus(message){
+ $('message').textContent=message;
+ $('connection').hidden=!message&&$('credentials').hidden;
+}
 function showConnectionForm(message){
  ++serial;auth='';remembered=false;active=false;accounts=[];points=[];
- $('content').hidden=true;$('credentials').hidden=false;
- $('connect').textContent='连接';$('message').textContent=message;
+ $('filters').hidden=true;$('content').hidden=true;$('credentials').hidden=false;
+ showStatus(message);
 }
 function syncRememberedLogin(){
  if(auth&&!remembered)return;
@@ -66,7 +88,7 @@ function showRequestError(error){
   showConnectionForm(remembered?'已保存的管理登录不可用，请重新登录或输入管理密钥。':error.message);
   return;
  }
- $('message').textContent=error.message;
+ showStatus(error.message);
 }
 async function api(path){
  const res=await fetch(endpoint+path,{headers:{Authorization:'Bearer '+auth},mode:'same-origin',cache:'no-store',redirect:'error'});
@@ -79,15 +101,17 @@ async function reload(){
  try{
   const s=await api('/status');if(my!==serial)return;
   active=true;accounts=s.accounts||[];
-  $('credentials').hidden=true;$('connect').textContent='刷新视图';
-  $('message').textContent=s.error||(s.running?'正在采集。':'已读取。后台采集间隔 '+Math.round(s.interval/60)+' 分钟。');
+  $('credentials').hidden=true;$('filters').hidden=false;
+  const minutes=Math.floor(s.interval/60),seconds=s.interval%60;
+  $('refresh-tooltip').textContent='后台每 '+minutes+' 分钟'+(seconds?' '+seconds+' 秒':'')+'采集一次';
+  showStatus(s.error||(s.running?'正在采集。':accounts.length?'':'暂无样本，等待首次采集。'));
   const previous=$('provider').value;
   const providers=Object.keys(providerNames).filter(p=>accounts.some(a=>providerOf(a)===p));
   $('provider').replaceChildren(...providers.map(p=>{const o=el('option',providerNames[p]);o.value=p;return o}));
   if(providers.includes(previous))$('provider').value=previous;
   showAccounts();
   $('content').hidden=accounts.length===0;
-  if(!accounts.length){$('message').textContent+=(s.error?'':' 暂无样本，等待首次采集。');return;}
+  if(!accounts.length)return;
   await select(my);
  }catch(e){if(my===serial){active=false;$('content').hidden=true;showRequestError(e);}}
 }
@@ -135,8 +159,9 @@ $('connect').onclick=()=>{
  const entered=$('key').value.trim();$('key').value='';
  if(entered){auth=entered;remembered=false}
  if(auth)return reload();
- $('message').textContent='请先输入管理密钥。';
+ showStatus('请先输入管理密钥。');
 };
+$('refresh').onclick=()=>reload();
 $('key').addEventListener('keydown',e=>{if(e.key==='Enter')$('connect').click()});
 $('provider').onchange=()=>{showAccounts();return select()};
 $('cred').onchange=()=>select();$('days').onchange=()=>select();

@@ -13,7 +13,8 @@ class Element {
 const now=Math.floor(Date.now()/1000), point={key:'weekly',label:'常规额度 · 7 天',used:42,reset:now+1000,at:now-60};
 const claudePoint={...point,key:'five_hour',label:'常规额度 · 5 小时',used:25.5};
 let drawn=0;
-const code=fs.readFileSync(new URL('./dashboard.html',import.meta.url),'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+const html=fs.readFileSync(new URL('./dashboard.html',import.meta.url),'utf8');
+const code=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const host='127.0.0.1:8317',origin='http://'+host;
 function savedAuth(overrides={}){
  const state={apiBase:origin,rememberPassword:true,managementKey:'fixture-key',...overrides};
@@ -21,7 +22,7 @@ function savedAuth(overrides={}){
  const mask=Buffer.from('cli-proxy-api-webui::secure-storage|'+host);
  return 'enc::v2::'+data.map((byte,i)=>byte^mask[i%mask.length]).toString('base64');
 }
-async function setup(stored=new Map()){
+async function setup(stored=new Map(),interval=300){
  const nodes=new Map(),listeners=new Map(),requests=[];
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id)},createElement:()=>new Element()};
  document.getElementById('days').value='7';
@@ -37,7 +38,7 @@ async function setup(stored=new Map()){
     {id:'fixture',auth_index:'auth-A',label:'Codex A',checked:now,success:now,current:[point]},
     {id:'claude',provider:'claude',auth_index:'auth-B',label:'Claude B',checked:now,success:now,current:[claudePoint]}
    ];
-   return {ok:true,json:async()=>url.endsWith('/status')?{accounts,interval:300}:url.includes('id=claude')?[claudePoint]:[point]};
+   return {ok:true,json:async()=>url.endsWith('/status')?{accounts,interval}:url.includes('id=claude')?[claudePoint]:[point]};
   }
  };
  vm.createContext(sandbox);
@@ -46,6 +47,10 @@ async function setup(stored=new Map()){
 }
 const storage=new Map([['isLoggedIn','true'],['cli-proxy-auth',savedAuth()]]);
 const {document,sandbox,requests,listeners}=await setup(storage);
+assert.match(html,/<div class="time-filters">\s*<label for="days">时间范围<\/label><select id="days">[^\n]+<\/select>\s*<div class="refresh-control">\s*<button[^>]+id="refresh"[^>]+aria-describedby="refresh-tooltip"/);
+assert.equal(document.getElementById('filters').hidden,false);
+assert.equal(document.getElementById('connection').hidden,true);
+assert.equal(document.getElementById('refresh-tooltip').textContent,'后台每 5 分钟采集一次');
 assert.equal(document.getElementById('content').hidden,false);
 assert.equal(document.getElementById('credentials').hidden,true);
 assert.equal(document.getElementById('key').value,'');
@@ -53,6 +58,10 @@ assert.equal(document.getElementById('tiles').children[0].children[1].textConten
 assert.ok(document.getElementById('pointlist').children[0].textContent.includes('58%'));
 assert.ok(drawn>0);
 assert.ok(requests[1][0].endsWith('/history?id=fixture&days=7'));
+const beforeRefresh=requests.length;
+await document.getElementById('refresh').onclick();
+assert.ok(requests[beforeRefresh][0].endsWith('/status'));
+assert.ok(requests[beforeRefresh+1][0].endsWith('/history?id=fixture&days=7'));
 assert.deepEqual(document.getElementById('provider').children.map(o=>o.textContent),['Codex','Claude']);
 document.getElementById('provider').value='claude';
 await document.getElementById('provider').onchange();
@@ -67,13 +76,14 @@ storage.delete('isLoggedIn');
 await listeners.get('storage')({key:'isLoggedIn'});
 assert.equal(document.getElementById('content').hidden,true);
 assert.equal(document.getElementById('credentials').hidden,false);
+assert.equal(document.getElementById('filters').hidden,true);
 for(const state of [{apiBase:'https://other.example'}, {apiBase:origin+'/other'}, {rememberPassword:false}]){
  const run=await setup(new Map([['isLoggedIn','true'],['cli-proxy-auth',savedAuth(state)]]));
  assert.equal(run.requests.length,0);
 }
 const missing=await setup(new Map([['cli-proxy-auth',savedAuth()]]));
 assert.equal(missing.requests.length,0);
-const expired=await setup(new Map([['isLoggedIn','true'],['cli-proxy-auth',savedAuth({managementKey:'expired'})]]));
+const expired=await setup(new Map([['isLoggedIn','true'],['cli-proxy-auth',savedAuth({managementKey:'expired'})]]),330);
 assert.equal(expired.requests.length,1);
 assert.equal(expired.document.getElementById('credentials').hidden,false);
 expired.document.getElementById('key').value='fixture-key';
@@ -81,4 +91,5 @@ await expired.document.getElementById('connect').onclick();
 assert.equal(expired.document.getElementById('key').value,'');
 assert.equal(expired.document.getElementById('credentials').hidden,true);
 assert.equal(expired.document.getElementById('content').hidden,false);
-console.log('PASS: remembered login, logout, same-origin checks, manual fallback, and provider filtering.');
+assert.equal(expired.document.getElementById('refresh-tooltip').textContent,'后台每 5 分钟 30 秒采集一次');
+console.log('PASS: refresh layout and tooltip, remembered login, logout, same-origin checks, manual fallback, and provider filtering.');
