@@ -1,3 +1,4 @@
+<img width="1789" height="1001" alt="image" src="https://github.com/user-attachments/assets/667ee956-3a2f-4d8f-8c6d-741f08e216ca" />
 # CPA 额度历史
 
 简体中文 · [English](README.en.md)
