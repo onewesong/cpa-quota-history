@@ -79,7 +79,7 @@ plugins:
     env.pop("MANAGEMENT_PASSWORD", None)
     if sys.platform == "win32":
         # Make sure the released DLL loads without the build toolchain on PATH.
-        system_root = Path(env["SystemRoot"])
+        system_root = Path(os.environ["SystemRoot"])
         env["PATH"] = os.pathsep.join([str(system_root / "System32"), str(system_root)])
 
     log = directory / "cpa.log"
