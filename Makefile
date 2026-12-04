@@ -12,6 +12,7 @@ TARGET_ARCH ?= $(HOST_ARCH)
 
 EXT_linux := so
 EXT_darwin := dylib
+EXT_windows := dll
 LIBRARY_NAME := cpa-quota-history.$(EXT_$(HOST_OS))
 LIBRARY := $(BUILD_DIR)/$(LIBRARY_NAME)
 NATIVE_GO = CGO_ENABLED=1 GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) $(GO)

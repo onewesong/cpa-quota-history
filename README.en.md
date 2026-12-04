@@ -12,10 +12,10 @@ See remaining quota, reset times, and usage trends for multiple Codex and Claude
 
 ## Compatibility
 
-| Requirement | v0.1.1 |
+| Requirement | v0.1.2 |
 | --- | --- |
 | CPA | Standalone CLIProxyAPI v8.1.11 |
-| Packages | Linux amd64 and Linux arm64 (both require glibc 2.34+), and macOS arm64 |
+| Packages | Linux, macOS, and Windows on amd64 and arm64. Linux requires glibc 2.34+ |
 | Accounts | Codex or Claude OAuth accounts configured in CPA |
 
 Claude support covers the percentage-based windows returned by the upstream service, including the standard five-hour and weekly limits and separate limits for models such as Opus and Sonnet. The percentage chart excludes extra usage billed in currency.
@@ -31,7 +31,7 @@ Once the plugin is listed, search for **CPA Quota History** (CPA 额度历史, `
 ### Install manually
 
 1. Download the ZIP for your platform and `checksums.txt` from [GitHub Releases](../../releases). In the same directory, run `shasum -a 256 -c --ignore-missing checksums.txt` to verify the downloaded package.
-2. Extract the ZIP and place `cpa-quota-history.so` (Linux) or `cpa-quota-history.dylib` (macOS) in CPA's configured plugin directory.
+2. Extract the ZIP and place `cpa-quota-history.so` (Linux), `cpa-quota-history.dylib` (macOS), or `cpa-quota-history.dll` (Windows) in CPA's configured plugin directory.
 3. Merge these settings into the existing `plugins` section. Keep your current `dir` value if you already use a custom plugin directory.
 
    ```yaml
@@ -95,13 +95,13 @@ Generate a management key, extract the verified ZIP into `plugins`, and start th
 ```bash
 mkdir -p auths plugins
 (umask 077; printf 'CPA_MANAGEMENT_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
-unzip cpa-quota-history_0.1.1_linux_amd64.zip -d plugins
+unzip cpa-quota-history_0.1.2_linux_amd64.zip -d plugins
 docker compose up -d
 ```
 
 Use the management key in `.env` to sign in to the [Management Center](http://127.0.0.1:8318/management.html) and open **CPA 额度历史**. Background collection also uses `MANAGEMENT_PASSWORD` and connects to `127.0.0.1:8317` inside the container. The host stores OAuth credentials in `auths/` and the quota database at `plugins/cpa-quota-history-data/history.sqlite3`.
 
-On an arm64 host, set `platform` to `linux/arm64` and extract `cpa-quota-history_0.1.1_linux_arm64.zip`.
+On an arm64 host, set `platform` to `linux/arm64` and extract `cpa-quota-history_0.1.2_linux_arm64.zip`.
 
 If you need to add OAuth credentials, see the [official CPA Docker Compose guide](https://help.router-for.me/docker/docker-compose) for the callback port mappings. For an existing CPA container, enable the plugin in your current configuration, mount the plugin and the history database directory, and set `CPA_QUOTA_MANAGEMENT_KEY` to that instance's existing management key.
 
@@ -141,7 +141,7 @@ node verify-ui.mjs
 
 ## Releases
 
-The [Release plugin workflow](.github/workflows/release.yml) builds the plugin for three target platforms and tests whether CLIProxyAPI v8.1.11 can load it. Linux builds also check glibc 2.34 compatibility. Run the workflow manually to verify the build and packaging. Push a `v<version>` tag to have GoReleaser publish the three packages and the Plugin Store's required `checksums.txt` in a single release.
+The [Release plugin workflow](.github/workflows/release.yml) builds the plugin for six target platforms and tests whether CLIProxyAPI v8.1.11 can load it. Linux builds also check glibc 2.34 compatibility. Run the workflow manually to verify the build and packaging. Push a `v<version>` tag to have GoReleaser publish the six packages and the Plugin Store's required `checksums.txt` in a single release.
 
 ## Credits
 

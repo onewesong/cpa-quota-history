@@ -31,12 +31,50 @@ jobs:
           - runner: macos-15
             goos: darwin
             goarch: arm64
+          - runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+          - runner: windows-2025
+            goos: windows
+            goarch: amd64
+            msystem: CLANG64
+            cc-package: mingw-w64-clang-x86_64-clang
+          - runner: windows-11-arm
+            goos: windows
+            goarch: arm64
+            msystem: CLANGARM64
+            cc-package: mingw-w64-clang-aarch64-clang
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
-        if: matrix.goos == 'darwin'
+        if: matrix.goos != 'linux'
         with:
           go-version-file: go.mod
+      - uses: actions/setup-python@v7.1.0
+        if: matrix.goos == 'windows'
+        with:
+          python-version: '3.14'
+          architecture: ${{ matrix.goarch == 'amd64' && 'x64' || 'arm64' }}
+      - uses: msys2/setup-msys2@v2.34.0
+        if: matrix.goos == 'windows'
+        id: mingw
+        with:
+          msystem: ${{ matrix.msystem }}
+          release: true
+          update: true
+          install: ${{ matrix.cc-package }}
+      - name: Configure Windows C compiler
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.mingw.outputs.msys2-location }}
+          MSYSTEM_NAME: ${{ matrix.msystem }}
+        run: |
+          $bin = Join-Path $env:MSYS2_ROOT ($env:MSYSTEM_NAME.ToLower() + '/bin')
+          if (!(Test-Path (Join-Path $bin 'clang.exe'))) { throw 'MSYS2 Clang not installed' }
+          $bin >> $env:GITHUB_PATH
+          'CC=clang' >> $env:GITHUB_ENV
+          'PYTHON=python' >> $env:GITHUB_ENV
       - name: Build, test, and package
         shell: bash
         run: |
@@ -75,7 +113,16 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           prefix="cpa-quota-history_${version}"
-          sha256sum "${prefix}_darwin_arm64.zip" "${prefix}_linux_amd64.zip" "${prefix}_linux_arm64.zip" > checksums.txt
+          assets=()
+          for target in darwin linux windows; do
+            for arch in amd64 arm64; do
+              assets+=("${prefix}_${target}_${arch}.zip")
+            done
+          done
+          shopt -s nullglob
+          actual=(*.zip)
+          [[ "${#actual[@]}" -eq "${#assets[@]}" ]]
+          sha256sum "${assets[@]}" > checksums.txt
           sha256sum -c checksums.txt
       - uses: goreleaser/goreleaser-action@v7.3.0
         with:

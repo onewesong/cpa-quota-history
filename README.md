@@ -14,10 +14,10 @@
 
 ## 首发兼容性
 
-| 项目 | v0.1.1 |
+| 项目 | v0.1.2 |
 | --- | --- |
 | CPA | 单机 CLIProxyAPI v8.1.11 |
-| 安装包 | Linux amd64、Linux arm64（均要求 glibc 2.34+）、macOS arm64 |
+| 安装包 | Linux、macOS、Windows 的 amd64 和 arm64。Linux 要求 glibc 2.34+ |
 | 账号 | 已在 CPA 中配置的 Codex 或 Claude OAuth 账号 |
 
 Claude 支持上游返回的百分比额度窗口，包括常规 5 小时、周额度以及 Opus、Sonnet 等独立额度。按金额计费的额外用量不进入百分比趋势图。
@@ -33,7 +33,7 @@ Claude 支持上游返回的百分比额度窗口，包括常规 5 小时、周�
 ### 手动安装
 
 1. 从 [GitHub Releases](../../releases) 下载对应平台的 ZIP 和 `checksums.txt`。在同一目录执行 `shasum -a 256 -c --ignore-missing checksums.txt` 校验已下载的安装包。
-2. 解压后，把 `cpa-quota-history.so`（Linux）或 `cpa-quota-history.dylib`（macOS）放进 CPA 配置的插件目录。
+2. 解压后，把 `cpa-quota-history.so`（Linux）、`cpa-quota-history.dylib`（macOS）或 `cpa-quota-history.dll`（Windows）放进 CPA 配置的插件目录。
 3. 将以下配置合并到现有的 `plugins` 配置下。若已自定义 `dir`，继续使用实际目录。
 
    ```yaml
@@ -97,13 +97,13 @@ plugins:
 ```bash
 mkdir -p auths plugins
 (umask 077; printf 'CPA_MANAGEMENT_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env)
-unzip cpa-quota-history_0.1.1_linux_amd64.zip -d plugins
+unzip cpa-quota-history_0.1.2_linux_amd64.zip -d plugins
 docker compose up -d
 ```
 
 用 `.env` 中的管理密钥登录 [管理中心](http://127.0.0.1:8318/management.html)，然后打开 **CPA 额度历史**。`MANAGEMENT_PASSWORD` 同时用于插件后台采集，采集始终访问容器自己的 `127.0.0.1:8317`。账号凭证保存在宿主机的 `auths/`，额度数据库保存在 `plugins/cpa-quota-history-data/history.sqlite3`。
 
-在 ARM64 主机上，把 Compose 中的 `platform` 改为 `linux/arm64`，并解压 `cpa-quota-history_0.1.1_linux_arm64.zip`。
+在 ARM64 主机上，把 Compose 中的 `platform` 改为 `linux/arm64`，并解压 `cpa-quota-history_0.1.2_linux_arm64.zip`。
 
 如果临时新建 OAuth 凭证，请按 [CPA 官方 Docker Compose 文档](https://help.router-for.me/docker/docker-compose) 映射需要的回调端口。已运行 CPA 容器的用户可以在现有配置中启用插件、挂载安装包和历史库目录，并将 `CPA_QUOTA_MANAGEMENT_KEY` 设为该实例现有的管理密钥。
 
@@ -143,7 +143,7 @@ node verify-ui.mjs
 
 ## 发布
 
-[Release plugin 工作流](.github/workflows/release.yml)在三个目标平台上构建插件，并用 CLIProxyAPI v8.1.11 运行加载测试。Linux 构建额外检查 glibc 2.34 的兼容性。手动运行工作流可以预先验证构建和打包。推送 `v<版本>` 标签后，GoReleaser 会把三个安装包和商店需要的 `checksums.txt` 放到同一个 Release。
+[Release plugin 工作流](.github/workflows/release.yml)在六个目标平台上构建插件，并用 CLIProxyAPI v8.1.11 运行加载测试。Linux 构建额外检查 glibc 2.34 的兼容性。手动运行工作流可以预先验证构建和打包。推送 `v<版本>` 标签后，GoReleaser 会把六个安装包和商店需要的 `checksums.txt` 放到同一个 Release。
 
 ## 致谢
 
